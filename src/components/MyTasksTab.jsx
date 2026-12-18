@@ -6,8 +6,12 @@ import {
   Clock,
   ClipboardList,
   ArrowRight,
+  BookOpen,
+  FileText,
+  Layers,
 } from 'lucide-react';
 import { downloadStarterWorkbook } from '../lib/xlsxExporter';
+import { downloadTaskGuidePdf } from '../lib/pdfExporter';
 
 const TIER_STYLES = {
   Beginner: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
@@ -20,6 +24,7 @@ export default function MyTasksTab({
   userTasks,
   onGradeTask,
   onBrowseTasks,
+  onViewGuide,
 }) {
   const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'done'
 
@@ -49,7 +54,7 @@ export default function MyTasksTab({
         </h2>
         <p className="text-sm text-slate-400 max-w-md mx-auto mb-6">
           Head over to the Tasks tab and click <strong>Start Task</strong> on any
-          Excel challenge to download its randomized starter .xlsx workbook.
+          Excel challenge to download its randomized starter .xlsx workbook and 2-page PDF guide.
         </p>
         <button
           onClick={onBrowseTasks}
@@ -68,7 +73,7 @@ export default function MyTasksTab({
         <div>
           <h1 className="text-xl font-bold text-white">My Tasks</h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Download the starter .xlsx workbook, complete the formulas, and upload in Auto-Grader.
+            Open the step-by-step guide, download the 2-page PDF or .xlsx starter, and upload in Auto-Grader.
           </p>
         </div>
 
@@ -97,17 +102,18 @@ export default function MyTasksTab({
         {visibleItems.map((item) => {
           const { task } = item;
           const isDone = item.status === 'done';
+          const isMultiTab = (task.grading_spec?.sheetNames?.length || 1) > 1;
 
           return (
             <div
               key={item.id}
-              className={`rounded-2xl bg-slate-900 border p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all ${
+              className={`rounded-2xl bg-slate-900 border p-5 flex flex-col gap-4 transition-all ${
                 isDone
                   ? 'border-emerald-500/40 bg-emerald-950/10'
                   : 'border-slate-800'
               }`}
             >
-              <div className="space-y-2 flex-1">
+              <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
@@ -116,6 +122,13 @@ export default function MyTasksTab({
                   >
                     {task.tier}
                   </span>
+
+                  {isMultiTab && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
+                      <Layers className="w-3 h-3" />
+                      Multi-Tab
+                    </span>
+                  )}
 
                   {isDone ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
@@ -140,7 +153,7 @@ export default function MyTasksTab({
                 <h3 className="text-base font-semibold text-white">
                   {task.title}
                 </h3>
-                <p className="text-xs text-slate-400 max-w-2xl">
+                <p className="text-xs text-slate-400 max-w-3xl">
                   {task.description}
                 </p>
 
@@ -156,18 +169,40 @@ export default function MyTasksTab({
                 </div>
               </div>
 
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
-                <button
-                  onClick={() => downloadStarterWorkbook(task)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-medium text-sm transition-colors cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-emerald-400" />
-                  Download Starter .xlsx
-                </button>
+              {/* Action Row: View Guide, Download PDF, Download .xlsx, Upload & Grade */}
+              <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onViewGuide(task)}
+                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-100 font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 text-emerald-400" />
+                    View Guide
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => downloadTaskGuidePdf(task)}
+                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-100 font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-emerald-400" />
+                    Download PDF
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => downloadStarterWorkbook(task)}
+                    className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-emerald-400" />
+                    Download .xlsx
+                  </button>
+                </div>
 
                 <button
                   onClick={() => onGradeTask(task.id)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
                   {isDone ? 'Re-Grade .xlsx' : 'Upload & Grade'}

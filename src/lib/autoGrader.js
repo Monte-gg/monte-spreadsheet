@@ -27,15 +27,19 @@ function normalizeFormula(raw) {
 
 function formulaUsesFunction(formula, fnName) {
   if (!formula) return false;
-  // Matches FN( or _xlfn.FN( case-insensitively
   const escaped = fnName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regex = new RegExp(`(^|[^A-Z0-9_])(_XLFN\\.)?${escaped}\\s*\\(`, 'i');
   return regex.test(formula);
 }
 
+function hasNestedIf(formula) {
+  if (!formula) return false;
+  const matches = formula.match(/(^|[^A-Z0-9_])IF\s*\(/gi);
+  return Boolean(matches && matches.length >= 2);
+}
+
 function hasMixedDollarLocks(formula) {
   if (!formula) return false;
-  // Looks for at least one column-locked ref ($F8) AND one row-locked ref (H$7)
   const hasColLock = /(^|[^A-Z0-9_$])\$[A-Z]{1,3}\d+(?![A-Z0-9_$])/i.test(formula);
   const hasRowLock = /(^|[^A-Z0-9_$])[A-Z]{1,3}\$\d+(?![A-Z0-9_$])/i.test(formula);
   return hasColLock && hasRowLock;
@@ -75,6 +79,7 @@ function formatDisplayValue(val, type) {
 
 /**
  * Grade an uploaded .xlsx ArrayBuffer (or Uint8Array) against a SheetTrack task.
+ * Supports both single-tab and multi-tab Pro workbooks.
  */
 export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') {
   const wb = XLSX.read(buffer, {
@@ -85,14 +90,16 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
   });
 
   const spec = task.grading_spec;
-  const targetSheetName = wb.SheetNames.includes(spec.sheetName)
-    ? spec.sheetName
-    : wb.SheetNames[0];
+  const expectedSheets =
+    Array.isArray(spec.sheetNames) && spec.sheetNames.length > 0
+      ? spec.sheetNames
+      : [spec.sheetName];
+  const isMultiTab = expectedSheets.length > 1;
 
-  if (!targetSheetName) {
+  if (!wb.SheetNames || wb.SheetNames.length === 0) {
     return {
       fileName,
-      sheetName: spec.sheetName,
+      sheetName: expectedSheets.join(', '),
       score: 0,
       passed: false,
       passedCount: 0,
@@ -104,25 +111,43 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
     };
   }
 
-  const ws = wb.Sheets[targetSheetName];
-
-  // 1. Scan entire sheet for Excel formula errors
-  const formulaErrors = [];
-  for (const key of Object.keys(ws)) {
-    if (key.startsWith('!')) continue;
-    const errToken = getCellErrorToken(ws[key]);
-    if (errToken) {
-      formulaErrors.push({ cell: key, error: errToken });
+  // Resolve target worksheets (for single-tab tasks, allow fallback to first sheet if renamed)
+  const resolvedSheetMap = {};
+  for (const sName of expectedSheets) {
+    if (wb.SheetNames.includes(sName)) {
+      resolvedSheetMap[sName] = wb.Sheets[sName];
+    } else if (!isMultiTab) {
+      resolvedSheetMap[sName] = wb.Sheets[wb.SheetNames[0]];
     }
   }
 
-  // 2. Collect all formulas on graded cells (and whole sheet) for function usage checks
+  // 1. Scan all graded sheets for Excel formula errors
+  const formulaErrors = [];
+  for (const [sName, ws] of Object.entries(resolvedSheetMap)) {
+    if (!ws) continue;
+    for (const key of Object.keys(ws)) {
+      if (key.startsWith('!')) continue;
+      const errToken = getCellErrorToken(ws[key]);
+      if (errToken) {
+        formulaErrors.push({
+          sheet: sName,
+          cell: isMultiTab ? `${sName}!${key}` : key,
+          error: errToken,
+        });
+      }
+    }
+  }
+
+  // 2. Grade each expected cell across single or multiple sheets
   const gradedFormulas = [];
   const diagnostics = [];
   let passedCount = 0;
 
   for (const item of spec.expectedCells) {
-    const cell = ws[item.cell];
+    const targetSheet = item.sheet || expectedSheets[0];
+    const ws = resolvedSheetMap[targetSheet];
+    const cellRefLabel = isMultiTab ? `${targetSheet}!${item.cell}` : item.cell;
+    const cell = ws ? ws[item.cell] : null;
     const rawFormula = cell?.f ? normalizeFormula(cell.f) : '';
     const hasFormula = rawFormula.length > 0;
     const cellErr = getCellErrorToken(cell);
@@ -132,10 +157,20 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
       gradedFormulas.push(rawFormula);
     }
 
+    const reqFns = item.requiredFns
+      ? item.requiredFns
+      : item.requiredFn
+      ? [item.requiredFn]
+      : [];
+    const missingFn = reqFns.find((fn) => !formulaUsesFunction(rawFormula, fn));
+
     let status = 'PASS';
     let issue = 'Formula & value verified';
 
-    if (!cell || (!hasFormula && (actualVal === undefined || actualVal === ''))) {
+    if (!ws) {
+      status = 'FIX';
+      issue = `Missing worksheet tab "${targetSheet}".`;
+    } else if (!cell || (!hasFormula && (actualVal === undefined || actualVal === ''))) {
       status = 'FIX';
       issue = 'Cell is empty — enter a live Excel formula.';
     } else if (cellErr) {
@@ -144,15 +179,18 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
     } else if (!hasFormula) {
       status = 'FIX';
       issue = 'Hardcoded value detected — live formula required (cell.f missing).';
-    } else if (item.requiredFn && !formulaUsesFunction(rawFormula, item.requiredFn)) {
+    } else if (missingFn) {
       status = 'FIX';
-      issue = `Formula must use the ${item.requiredFn}() function.`;
+      issue = `Formula must use the ${missingFn}() function.`;
+    } else if (item.requireNestedIf && !hasNestedIf(rawFormula)) {
+      status = 'FIX';
+      issue = 'Formula must use a nested IF (at least two IF() calls).';
     } else if (item.requireMixedLocks && !hasMixedDollarLocks(rawFormula)) {
       status = 'FIX';
       issue = 'Use mixed $ cell locks in SUMIFS (e.g., $F8 for branch and G$7 for product).';
     } else if (actualVal === undefined || actualVal === null || actualVal === '') {
       status = 'FIX';
-      issue = 'Formula found, but cached value is missing — open and save in Excel/Sheets to recalculate.';
+      issue = 'Formula found, but cached value is missing — open and save (Ctrl+S) in Excel/WPS to recalculate.';
     } else if (item.type === 'number') {
       const numericActual = typeof actualVal === 'number' ? actualVal : Number(actualVal);
       const tol = item.tolerance ?? 0.02;
@@ -177,7 +215,8 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
     }
 
     diagnostics.push({
-      cell: item.cell,
+      sheet: targetSheet,
+      cell: cellRefLabel,
       label: item.label,
       formula: hasFormula ? `=${rawFormula}` : '— (No formula)',
       actual: formatDisplayValue(actualVal, item.type),
@@ -203,7 +242,7 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
   if (passed) {
     summaryMessage = `Passed with ${score}% accuracy and zero formula errors! Task automatically marked Done ✓.`;
   } else if (formulaErrors.length > 0) {
-    summaryMessage = `Scored ${score}%, but ${formulaErrors.length} Excel error(s) were found on the sheet. Fix all errors to pass.`;
+    summaryMessage = `Scored ${score}%, but ${formulaErrors.length} Excel error(s) were found. Fix all errors to pass.`;
   } else if (!allFunctionsUsed) {
     const missing = functionChecks.filter((c) => !c.used).map((c) => c.fn).join(', ');
     summaryMessage = `Scored ${score}% (80% required). Missing required function(s): ${missing}.`;
@@ -213,7 +252,7 @@ export function gradeWorkbookBuffer(buffer, task, fileName = 'submission.xlsx') 
 
   return {
     fileName,
-    sheetName: targetSheetName,
+    sheetName: expectedSheets.join(', '),
     score,
     passed,
     passedCount,

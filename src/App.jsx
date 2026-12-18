@@ -6,6 +6,7 @@ import TasksTab from './components/TasksTab';
 import MyTasksTab from './components/MyTasksTab';
 import AutoGraderTab from './components/AutoGraderTab';
 import ProgressTab from './components/ProgressTab';
+import GuideModal from './components/GuideModal';
 import {
   getActiveSessionProfile,
   signOutUser,
@@ -36,6 +37,7 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState([]);
 
   const [selectedGraderTaskId, setSelectedGraderTaskId] = useState('');
+  const [guideTask, setGuideTask] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState(null);
@@ -276,6 +278,7 @@ export default function App() {
             onStartTask={handleStartTask}
             onGenerateNewTask={handleGenerateNewTask}
             onOpenMyTasks={() => setActiveTab('my-tasks')}
+            onViewGuide={setGuideTask}
             generating={generating}
           />
         )}
@@ -286,6 +289,7 @@ export default function App() {
             userTasks={userTasks}
             onGradeTask={handleOpenGraderForTask}
             onBrowseTasks={() => setActiveTab('tasks')}
+            onViewGuide={setGuideTask}
           />
         )}
 
@@ -298,6 +302,7 @@ export default function App() {
             onSubmissionGraded={handleSubmissionGraded}
             onStartNextTask={handleStartNextTask}
             onChooseAnother={() => setActiveTab('tasks')}
+            onViewGuide={setGuideTask}
           />
         )}
 
@@ -311,6 +316,8 @@ export default function App() {
           />
         )}
       </main>
+
+      <GuideModal task={guideTask} onClose={() => setGuideTask(null)} />
 
       <footer className="border-t border-slate-900 py-5 text-center text-xs text-slate-500">
         SheetTrack — Multi-user Excel practice &amp; automated .xlsx grading

@@ -10,9 +10,12 @@ import {
   FileSpreadsheet,
   Eye,
   EyeOff,
+  BookOpen,
+  FileText,
 } from 'lucide-react';
 import { gradeWorkbookBuffer } from '../lib/autoGrader';
 import { downloadStarterWorkbook } from '../lib/xlsxExporter';
+import { downloadTaskGuidePdf } from '../lib/pdfExporter';
 
 export default function AutoGraderTab({
   tasks,
@@ -22,6 +25,7 @@ export default function AutoGraderTab({
   onSubmissionGraded,
   onStartNextTask,
   onChooseAnother,
+  onViewGuide,
 }) {
   const fileInputRef = useRef(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -124,23 +128,46 @@ export default function AutoGraderTab({
           </div>
 
           {selectedTask && (
-            <button
-              type="button"
-              onClick={() => downloadStarterWorkbook(selectedTask)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium transition-colors cursor-pointer shrink-0"
-            >
-              <Download className="w-4 h-4 text-emerald-400" />
-              Download Starter .xlsx
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onViewGuide(selectedTask)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-emerald-400" />
+                View Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadTaskGuidePdf(selectedTask)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <FileText className="w-4 h-4 text-emerald-400" />
+                Download PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadStarterWorkbook(selectedTask)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-emerald-400" />
+                Download .xlsx
+              </button>
+            </div>
           )}
         </div>
 
         {selectedTask && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span>Target sheet:</span>
-            <span className="font-mono px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-200">
-              {selectedTask.grading_spec.sheetName}
-            </span>
+            <span>Target tab(s):</span>
+            {(selectedTask.grading_spec.sheetNames || [selectedTask.grading_spec.sheetName]).map((tabName) => (
+              <span
+                key={tabName}
+                className="font-mono px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-200"
+              >
+                {tabName}
+              </span>
+            ))}
             <span className="ml-2">Required functions:</span>
             {selectedTask.required_functions.map((fn) => (
               <span
