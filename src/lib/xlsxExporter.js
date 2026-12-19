@@ -843,7 +843,7 @@ function populatePlanAndChecklist(wb, task) {
 // ---------------------------------------------------------------------------
 export function buildStarterWorkbook(task) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'SheetTrack';
+  wb.creator = 'Excel Tasks';
   wb.created = new Date();
 
   switch (task.template_id) {
@@ -888,7 +888,7 @@ export async function downloadStarterWorkbook(task) {
     .replace(/(^-|-$)/g, '');
   const a = document.createElement('a');
   a.href = url;
-  a.download = `SheetTrack_${safeSlug}.xlsx`;
+  a.download = `ExcelTasks_${safeSlug}.xlsx`;
   document.body.appendChild(a);
   a.click();
   a.remove();

@@ -1,16 +1,26 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   FileSpreadsheet,
   LayoutGrid,
   ClipboardList,
   CheckSquare,
   Trophy,
+  UserRound,
   LogOut,
   LogIn,
   Check,
-  UserRound,
+  Menu,
+  X,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
+
+const SECTION_LABELS = {
+  tasks: 'Tasks',
+  'my-tasks': 'My Tasks',
+  'auto-grader': 'Auto-Grader',
+  progress: 'Leaderboard & Progress',
+  profile: 'Profile',
+};
 
 export default function Navbar({
   activeTab,
@@ -21,33 +31,85 @@ export default function Navbar({
   onOpenAuth,
   onSignOut,
 }) {
-  const tabs = [
-    { id: 'tasks', label: 'Tasks', icon: LayoutGrid },
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleClickOutside(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    }
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') setMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const menuItems = [
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      desc: 'All available practice tasks',
+      icon: LayoutGrid,
+    },
     {
       id: 'my-tasks',
       label: 'My Tasks',
+      desc: 'Active & in-progress workbooks',
       icon: ClipboardList,
       badge: activeTaskCount,
     },
-    { id: 'auto-grader', label: 'Auto-Grader', icon: CheckSquare },
-    { id: 'progress', label: 'Progress', icon: Trophy },
+    {
+      id: 'auto-grader',
+      label: 'Auto-Grader',
+      desc: 'Upload & grade .xlsx files',
+      icon: CheckSquare,
+    },
+    {
+      id: 'progress',
+      label: 'Leaderboard & Progress',
+      desc: 'Friends rankings & accuracy stats',
+      icon: Trophy,
+    },
+    {
+      id: 'profile',
+      label: 'Profile',
+      desc: 'Account details & completed history',
+      icon: UserRound,
+    },
   ];
 
   const doneCount = profile?.tasks_completed ?? 0;
+
+  function handleNavigate(tabId) {
+    onSelectTab(tabId);
+    setMenuOpen(false);
+  }
 
   return (
     <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="h-16 flex items-center justify-between gap-4">
-          {/* Brand */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+          {/* Left: Minimal Brand Logo */}
+          <button
+            type="button"
+            onClick={() => handleNavigate('tasks')}
+            className="flex items-center gap-3 text-left group cursor-pointer shrink-0"
+          >
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:bg-emerald-500/25 transition-colors">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-white tracking-tight text-lg leading-none">
-                  SheetTrack
+                  Excel Tasks
                 </span>
                 {isGuest ? (
                   <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -60,46 +122,13 @@ export default function Navbar({
                 ) : null}
               </div>
               <p className="text-[11px] text-slate-400 hidden sm:block">
-                Excel Practice &amp; Auto-Grader
+                {SECTION_LABELS[activeTab] || 'Tasks'}
               </p>
             </div>
-          </div>
+          </button>
 
-          {/* Desktop Tabs */}
-          <nav className="hidden md:flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => onSelectTab(tab.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                  {typeof tab.badge === 'number' && tab.badge > 0 && (
-                    <span
-                      className={`text-xs font-bold px-1.5 py-0.5 rounded-full leading-none ${
-                        isActive
-                          ? 'bg-slate-950/20 text-slate-950'
-                          : 'bg-emerald-500/20 text-emerald-300'
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right User + Live Done Counter */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Right: Done Pill + Profile Avatar + Hamburger Menu */}
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0" ref={menuRef}>
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
               <Check className="w-3.5 h-3.5 stroke-[3]" />
               <span>
@@ -107,74 +136,134 @@ export default function Navbar({
               </span>
             </div>
 
-            {isGuest ? (
-              <button
-                onClick={onOpenAuth}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign In / Join</span>
-              </button>
-            ) : (
-              <>
-                <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-800">
-                  <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-emerald-300 uppercase">
-                    {(profile?.display_name || 'U').slice(0, 2)}
-                  </div>
-                  <span className="text-sm font-medium text-slate-200 max-w-[120px] truncate">
-                    {profile?.display_name}
-                  </span>
-                </div>
+            {/* Profile Avatar / Icon Button */}
+            <button
+              type="button"
+              onClick={() => handleNavigate('profile')}
+              title={isGuest ? 'Guest Profile' : `${profile?.display_name} — View Profile`}
+              className={`w-9 h-9 rounded-full border flex items-center justify-center text-xs font-bold uppercase transition-colors cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                  : 'bg-slate-900 border-slate-700 text-emerald-300 hover:border-emerald-500/50 hover:bg-slate-800'
+              }`}
+            >
+              {isGuest ? (
+                <UserRound className="w-4 h-4" />
+              ) : (
+                (profile?.display_name || 'U').slice(0, 2)
+              )}
+            </button>
 
-                <button
-                  onClick={onSignOut}
-                  title="Sign Out"
-                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile Tabs */}
-        <nav className="flex md:hidden items-center gap-1 pb-2.5 overflow-x-auto">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
+            {/* Hamburger Menu Button (☰) */}
+            <div className="relative">
               <button
-                key={tab.id}
-                onClick={() => onSelectTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                  isActive
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-900 text-slate-300 border border-slate-800'
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label="Toggle navigation menu"
+                aria-expanded={menuOpen}
+                className={`relative p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                  menuOpen
+                    ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                    : 'bg-slate-900 text-slate-200 border-slate-800 hover:border-slate-700 hover:bg-slate-800'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-                {typeof tab.badge === 'number' && tab.badge > 0 && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none ${
-                      isActive
-                        ? 'bg-slate-950/20 text-slate-950'
-                        : 'bg-emerald-500/20 text-emerald-300'
-                    }`}
-                  >
-                    {tab.badge}
+                {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                {!menuOpen && activeTaskCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-bold flex items-center justify-center">
+                    {activeTaskCount}
                   </span>
                 )}
               </button>
-            );
-          })}
-          {isGuest && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-slate-900 text-slate-400 border border-slate-800 whitespace-nowrap">
-              <UserRound className="w-3 h-3" /> Guest
-            </span>
-          )}
-        </nav>
+
+              {/* Smooth Section Dropdown Menu */}
+              {menuOpen && (
+                <div className="absolute right-0 mt-2.5 w-72 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl shadow-slate-950/80 overflow-hidden z-50">
+                  <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Navigation
+                    </span>
+                    <span className="text-xs font-medium text-emerald-300 truncate max-w-[140px]">
+                      {isGuest ? 'Guest Mode' : profile?.display_name}
+                    </span>
+                  </div>
+
+                  <div className="p-2 space-y-1">
+                    {menuItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleNavigate(item.id)}
+                          className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`p-1.5 rounded-lg shrink-0 ${
+                                isActive
+                                  ? 'bg-emerald-500 text-slate-950'
+                                  : 'bg-slate-950 text-slate-400'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold leading-tight truncate">
+                                {item.label}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {item.desc}
+                              </p>
+                            </div>
+                          </div>
+
+                          {typeof item.badge === 'number' && item.badge > 0 && (
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0">
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-2 border-t border-slate-800 bg-slate-950/50">
+                    {isGuest ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenAuth();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+                      >
+                        <LogIn className="w-4 h-4" />
+                        Sign In / Create Account
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onSignOut();
+                        }}
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 font-medium text-sm transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        Sign Out
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     </header>
   );

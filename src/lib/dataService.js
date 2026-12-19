@@ -320,6 +320,55 @@ export async function startUserTask(userId, taskId) {
   return existing;
 }
 
+export async function cancelUserTask(userId, taskId) {
+  if (!isSupabaseConfigured) {
+    const all = readLS(STORAGE_KEYS.USER_TASKS, []);
+    const filtered = all.filter(
+      (ut) => !(ut.user_id === userId && ut.task_id === taskId)
+    );
+    writeLS(STORAGE_KEYS.USER_TASKS, filtered);
+    return;
+  }
+
+  const { error } = await supabase
+    .from('user_tasks')
+    .delete()
+    .eq('user_id', userId)
+    .eq('task_id', taskId);
+
+  if (error) throw error;
+}
+
+export async function updateUserDisplayName(userId, displayName) {
+  const cleanName = displayName.trim();
+  if (!cleanName) throw new Error('Display name cannot be empty.');
+
+  if (!isSupabaseConfigured) {
+    const profiles = readLS(STORAGE_KEYS.PROFILES, []);
+    let updatedProfile = null;
+    const nextProfiles = profiles.map((p) => {
+      if (p.id === userId) {
+        updatedProfile = { ...p, display_name: cleanName };
+        return updatedProfile;
+      }
+      return p;
+    });
+    writeLS(STORAGE_KEYS.PROFILES, nextProfiles);
+    if (updatedProfile) writeLS(STORAGE_KEYS.USER, updatedProfile);
+    return updatedProfile;
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ display_name: cleanName, updated_at: new Date().toISOString() })
+    .eq('id', userId)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
 // ============================================================================
 // SUBMISSIONS & AUTO-TICK
 // ============================================================================

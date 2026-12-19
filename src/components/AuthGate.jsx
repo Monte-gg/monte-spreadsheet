@@ -78,7 +78,7 @@ export default function AuthGate({ onAuthenticated, onClose }) {
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Sign in or join SheetTrack"
+      aria-label="Sign in or join Excel Tasks"
     >
       <div
         className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch my-auto"
@@ -100,7 +100,7 @@ export default function AuthGate({ onAuthenticated, onClose }) {
           <div>
             <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold mb-6">
               <FileSpreadsheet className="w-4 h-4" />
-              SheetTrack Excel Practice
+              Excel Tasks Practice
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white mb-3">
               Master Excel with friends, graded automatically.
@@ -172,7 +172,7 @@ export default function AuthGate({ onAuthenticated, onClose }) {
               {!isSupabaseConfigured
                 ? 'Enter Local Demo Mode'
                 : mode === 'signin'
-                ? 'Sign in to SheetTrack'
+                ? 'Sign in to Excel Tasks'
                 : 'Create your friend account'}
             </h2>
             <p className="text-sm text-slate-400 mt-1">

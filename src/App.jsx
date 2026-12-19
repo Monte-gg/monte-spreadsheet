@@ -6,6 +6,7 @@ import TasksTab from './components/TasksTab';
 import MyTasksTab from './components/MyTasksTab';
 import AutoGraderTab from './components/AutoGraderTab';
 import ProgressTab from './components/ProgressTab';
+import ProfileTab from './components/ProfileTab';
 import GuideModal from './components/GuideModal';
 import {
   getActiveSessionProfile,
@@ -14,6 +15,8 @@ import {
   saveNewTask,
   fetchUserTasks,
   startUserTask,
+  cancelUserTask,
+  updateUserDisplayName,
   fetchUserSubmissions,
   recordGradedSubmission,
   fetchLeaderboard,
@@ -68,6 +71,7 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [activeTab, setActiveTab] = useState('tasks');
+  const [requestedTierFilter, setRequestedTierFilter] = useState(null);
 
   const [tasks, setTasks] = useState([]);
   const [userTasks, setUserTasks] = useState([]);
@@ -137,7 +141,6 @@ export default function App() {
     [showToast]
   );
 
-  // Initial session check — falls back directly into Guest Dashboard when signed out
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -182,7 +185,6 @@ export default function App() {
     };
   }, [loadWorkspaceData, initGuestDashboard]);
 
-  // Realtime leaderboard & shared task updates when signed in with Supabase
   useEffect(() => {
     if (!profile || profile.isGuest) return;
     const unsubscribe = subscribeToRealtimeUpdates(
@@ -242,7 +244,7 @@ export default function App() {
         setUserTasks((prev) => [entry, ...prev]);
       }
       setSelectedGraderTaskId(task.id);
-      showToast(`Added "${task.title}" to My Tasks (Guest session).`);
+      showToast(`Added "${task.title}" to My Tasks.`);
       return;
     }
 
@@ -259,6 +261,37 @@ export default function App() {
     }
   }
 
+  async function handleCancelTask(task) {
+    if (isGuest) {
+      setUserTasks((prev) => prev.filter((ut) => ut.task_id !== task.id));
+      showToast(`Cancelled "${task.title}". Completed count stays safe.`);
+      return;
+    }
+
+    try {
+      await cancelUserTask(profile.id, task.id);
+      setUserTasks((prev) => prev.filter((ut) => ut.task_id !== task.id));
+      showToast(`Cancelled "${task.title}". Completed count stays safe.`);
+    } catch (err) {
+      showToast(err?.message || 'Could not cancel task.', 'error');
+    }
+  }
+
+  async function handleUpdateDisplayName(newName) {
+    if (isGuest || !profile) return;
+    try {
+      const updated = await updateUserDisplayName(profile.id, newName);
+      if (updated) {
+        setProfile(updated);
+        const board = await fetchLeaderboard();
+        setLeaderboard(board);
+      }
+      showToast('Display name updated!');
+    } catch (err) {
+      showToast(err?.message || 'Could not update display name.', 'error');
+    }
+  }
+
   async function handleGenerateNewTask(templateChoice) {
     setGenerating(true);
     try {
@@ -272,14 +305,16 @@ export default function App() {
         const guestTask = { ...freshTask, created_at: new Date().toISOString() };
         setTasks((prev) => [guestTask, ...prev]);
         showToast(`Generated "${guestTask.title}"!`);
-        return;
+        return guestTask;
       }
 
       const saved = await saveNewTask(freshTask, profile.id);
       setTasks((prev) => [saved, ...prev]);
       showToast(`Generated "${saved.title}"!`);
+      return saved;
     } catch (err) {
       showToast(err?.message || 'Failed to generate task.', 'error');
+      return null;
     } finally {
       setGenerating(false);
     }
@@ -304,7 +339,6 @@ export default function App() {
       const nextSubs = [newSub, ...submissions];
       setSubmissions(nextSubs);
 
-      // Update guest userTasks
       const existingIdx = userTasks.findIndex((ut) => ut.task_id === task.id);
       let nextUserTasks;
       if (existingIdx === -1) {
@@ -395,10 +429,22 @@ export default function App() {
     setActiveTab('auto-grader');
   }
 
+  function handlePickEasierTask() {
+    setRequestedTierFilter('Beginner');
+    setActiveTab('tasks');
+  }
+
+  async function handleGenerateAnotherFromCancel() {
+    const created = await handleGenerateNewTask('random');
+    if (created) {
+      await handleStartTask(created);
+    }
+  }
+
   if (booting) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
-        Loading SheetTrack...
+        Loading Excel Tasks...
       </div>
     );
   }
@@ -422,8 +468,8 @@ export default function App() {
             <div className="flex items-center gap-2 text-xs text-slate-200">
               <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>
-                <strong className="text-emerald-300">Guest Dashboard:</strong>{' '}
-                Explore all Excel templates, download styled .xlsx workbooks &amp; 2-page PDF guides, and test the Auto-Grader. Sign in to save your Done ✓ progress and appear on the live Friends Leaderboard.
+                <strong className="text-emerald-300">Excel Tasks Guest Mode:</strong>{' '}
+                Explore all templates, download styled .xlsx workbooks &amp; 2-page PDF guides, and test the Auto-Grader. Sign in to save Done ✓ progress on the Friends Leaderboard.
               </span>
             </div>
             <button
@@ -457,12 +503,15 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-9">
         {activeTab === 'tasks' && (
           <TasksTab
             tasks={tasks}
             userTaskMap={userTaskMap}
+            initialTierFilter={requestedTierFilter}
+            onClearTierFilter={() => setRequestedTierFilter(null)}
             onStartTask={handleStartTask}
+            onCancelTask={handleCancelTask}
             onGenerateNewTask={handleGenerateNewTask}
             onOpenMyTasks={() => setActiveTab('my-tasks')}
             onViewGuide={setGuideTask}
@@ -475,6 +524,9 @@ export default function App() {
             tasks={tasks}
             userTasks={userTasks}
             onGradeTask={handleOpenGraderForTask}
+            onCancelTask={handleCancelTask}
+            onPickEasierTask={handlePickEasierTask}
+            onGenerateAnotherTask={handleGenerateAnotherFromCancel}
             onBrowseTasks={() => setActiveTab('tasks')}
             onViewGuide={setGuideTask}
           />
@@ -506,6 +558,20 @@ export default function App() {
             refreshing={refreshing}
           />
         )}
+
+        {activeTab === 'profile' && (
+          <ProfileTab
+            profile={profile}
+            isGuest={isGuest}
+            tasks={tasks}
+            userTasks={userTasks}
+            submissions={submissions}
+            leaderboard={leaderboard}
+            onUpdateDisplayName={handleUpdateDisplayName}
+            onOpenAuth={() => setShowAuthModal(true)}
+            onBrowseTasks={() => setActiveTab('tasks')}
+          />
+        )}
       </main>
 
       <GuideModal task={guideTask} onClose={() => setGuideTask(null)} />
@@ -518,7 +584,7 @@ export default function App() {
       )}
 
       <footer className="border-t border-slate-900 py-5 text-center text-xs text-slate-500">
-        SheetTrack — Multi-user Excel practice &amp; automated .xlsx grading
+        Excel Tasks — Multi-user Excel practice &amp; automated .xlsx grading
       </footer>
     </div>
   );

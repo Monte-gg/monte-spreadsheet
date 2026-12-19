@@ -35,7 +35,7 @@ export function buildTaskGuidePdf(task) {
   doc.setTextColor(...EMERALD_50);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.text(`SHEETTRACK PRACTICE GUIDE  •  ${task.tier.toUpperCase()} TIER`, margin, 9.5);
+  doc.text(`EXCEL TASKS PRACTICE GUIDE  •  ${task.tier.toUpperCase()} TIER`, margin, 9.5);
 
   doc.setTextColor(...WHITE);
   doc.setFont('helvetica', 'bold');
@@ -142,7 +142,7 @@ export function buildTaskGuidePdf(task) {
 
   doc.setTextColor(...SLATE_500);
   doc.setFontSize(7.2);
-  doc.text('SheetTrack — Printable 2-Page Practice Guide  |  Page 1 of 2', pageWidth / 2, pageHeight - 5.5, { align: 'center' });
+  doc.text('Excel Tasks — Printable 2-Page Practice Guide  |  Page 1 of 2', pageWidth / 2, pageHeight - 5.5, { align: 'center' });
 
   // =========================================================================
   // PAGE 2: Summary of Task Inputs/Rules + Exact Quick Check Answers Box
@@ -253,7 +253,7 @@ export function buildTaskGuidePdf(task) {
 
   doc.setTextColor(...SLATE_500);
   doc.setFontSize(7.2);
-  doc.text('SheetTrack — Printable 2-Page Practice Guide  |  Page 2 of 2', pageWidth / 2, pageHeight - 5.5, { align: 'center' });
+  doc.text('Excel Tasks — Printable 2-Page Practice Guide  |  Page 2 of 2', pageWidth / 2, pageHeight - 5.5, { align: 'center' });
 
   return doc;
 }
@@ -264,5 +264,5 @@ export function downloadTaskGuidePdf(task) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
-  doc.save(`SheetTrack_Guide_${safeSlug}.pdf`);
+  doc.save(`ExcelTasks_Guide_${safeSlug}.pdf`);
 }

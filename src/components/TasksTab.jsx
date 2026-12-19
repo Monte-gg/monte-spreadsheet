@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Plus,
   Play,
@@ -10,6 +10,7 @@ import {
   FileText,
   Download,
   Layers,
+  XCircle,
 } from 'lucide-react';
 import { TEMPLATES } from '../lib/taskGenerator';
 import { downloadStarterWorkbook } from '../lib/xlsxExporter';
@@ -24,14 +25,25 @@ const TIER_STYLES = {
 export default function TasksTab({
   tasks,
   userTaskMap,
+  initialTierFilter,
+  onClearTierFilter,
   onStartTask,
+  onCancelTask,
   onGenerateNewTask,
   onOpenMyTasks,
   onViewGuide,
   generating,
 }) {
-  const [tierFilter, setTierFilter] = useState('All');
+  const [tierFilter, setTierFilter] = useState(initialTierFilter || 'All');
   const [selectedTemplate, setSelectedTemplate] = useState('random');
+  const [confirmCancelId, setConfirmCancelId] = useState(null);
+
+  useEffect(() => {
+    if (initialTierFilter) {
+      setTierFilter(initialTierFilter);
+      onClearTierFilter?.();
+    }
+  }, [initialTierFilter, onClearTierFilter]);
 
   const filteredTasks =
     tierFilter === 'All'
@@ -41,14 +53,14 @@ export default function TasksTab({
   return (
     <div className="space-y-6">
       {/* Header + On-Demand Task Generator */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
-        <div>
-          <h1 className="text-xl font-bold text-white flex items-center gap-2">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold text-white flex items-center gap-2.5 tracking-tight">
             <Sparkles className="w-5 h-5 text-emerald-400" />
             Excel Practice Tasks
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Every task includes a synced multi-tab .xlsx starter workbook and a printable 2-page step-by-step guide.
+          <p className="text-sm text-slate-400">
+            Every task includes a styled .xlsx starter workbook, a 2-page PDF guide, and instant Auto-Grader feedback.
           </p>
         </div>
 
@@ -57,7 +69,7 @@ export default function TasksTab({
             value={selectedTemplate}
             onChange={(e) => setSelectedTemplate(e.target.value)}
             aria-label="Choose template for new task"
-            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-sm focus:outline-none focus:border-emerald-500 max-w-full"
+            className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-sm focus:outline-none focus:border-emerald-500 max-w-full"
           >
             <option value="random">Any Template (Random)</option>
             {TEMPLATES.map((tpl) => (
@@ -70,7 +82,7 @@ export default function TasksTab({
           <button
             onClick={() => onGenerateNewTask(selectedTemplate)}
             disabled={generating}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             {generating ? 'Generating...' : 'New Task'}
@@ -85,7 +97,7 @@ export default function TasksTab({
             <button
               key={tier}
               onClick={() => setTierFilter(tier)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
                 tierFilter === tier
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
@@ -101,24 +113,25 @@ export default function TasksTab({
       </div>
 
       {/* Task Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {filteredTasks.map((task) => {
           const userTask = userTaskMap[task.id];
           const isDone = userTask?.status === 'done';
           const isInProgress = userTask?.status === 'in_progress';
           const isMultiTab = (task.grading_spec?.sheetNames?.length || 1) > 1;
+          const isConfirmingCancel = confirmCancelId === task.id;
 
           return (
             <div
               key={task.id}
-              className={`rounded-2xl bg-slate-900 border p-5 flex flex-col justify-between transition-all ${
+              className={`rounded-2xl bg-slate-900 border p-6 flex flex-col justify-between transition-all ${
                 isDone
                   ? 'border-emerald-500/40 bg-emerald-950/10'
                   : 'border-slate-800 hover:border-slate-700'
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center justify-between gap-2 mb-3.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span
                       className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
@@ -143,7 +156,7 @@ export default function TasksTab({
                   ) : isInProgress ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 shrink-0">
                       <Clock className="w-3.5 h-3.5" />
-                      In My Tasks
+                      Active
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-xs text-slate-500 shrink-0">
@@ -153,7 +166,7 @@ export default function TasksTab({
                   )}
                 </div>
 
-                <h3 className="text-base font-semibold text-white mb-2">
+                <h3 className="text-base font-semibold text-white leading-snug mb-2">
                   {task.title}
                 </h3>
                 <p className="text-xs text-slate-400 leading-relaxed mb-4">
@@ -172,51 +185,93 @@ export default function TasksTab({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
-                {/* 3 Clear Resource Buttons */}
-                <div className="grid grid-cols-3 gap-1.5">
+              <div className="pt-4 border-t border-slate-800/80 space-y-2.5">
+                {/* Clean 2x2 Button Grid — No Truncation */}
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => onViewGuide(task)}
-                    className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <BookOpen className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span className="truncate">View Guide</span>
+                    <span>View Guide</span>
                   </button>
+
                   <button
                     type="button"
                     onClick={() => downloadTaskGuidePdf(task)}
-                    className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span className="truncate">Download PDF</span>
+                    <span>PDF Guide</span>
                   </button>
+
                   <button
                     type="button"
                     onClick={() => downloadStarterWorkbook(task)}
-                    className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span className="truncate">Download .xlsx</span>
+                    <span>.xlsx File</span>
                   </button>
+
+                  {userTask ? (
+                    <button
+                      type="button"
+                      onClick={onOpenMyTasks}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <span>{isDone ? 'My Tasks ✓' : 'Open Task'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onStartTask(task)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span>Start Task</span>
+                    </button>
+                  )}
                 </div>
 
-                {/* Primary Queue Action */}
-                {userTask ? (
+                {/* Subtle Cancel Task option on active started tasks */}
+                {isInProgress && !isConfirmingCancel && (
                   <button
-                    onClick={onOpenMyTasks}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-medium text-sm transition-colors cursor-pointer"
+                    type="button"
+                    onClick={() => setConfirmCancelId(task.id)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/30 text-rose-300 hover:bg-rose-500/10 text-xs font-medium transition-colors cursor-pointer"
                   >
-                    {isDone ? 'View in My Tasks ✓' : 'Open in My Tasks'}
+                    <XCircle className="w-3.5 h-3.5" />
+                    Cancel Task
                   </button>
-                ) : (
-                  <button
-                    onClick={() => onStartTask(task)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    Start Task
-                  </button>
+                )}
+
+                {isInProgress && isConfirmingCancel && (
+                  <div className="p-3 rounded-xl bg-rose-950/30 border border-rose-500/30 space-y-2">
+                    <p className="text-[11px] text-rose-200 leading-relaxed">
+                      Cancel this task and pick another? Your completed task count stays safe.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmCancelId(null);
+                          onCancelTask(task);
+                        }}
+                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
+                      >
+                        Yes, Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelId(null)}
+                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs transition-colors cursor-pointer"
+                      >
+                        Keep Task
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
