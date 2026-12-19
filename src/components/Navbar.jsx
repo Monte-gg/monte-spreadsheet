@@ -6,7 +6,9 @@ import {
   CheckSquare,
   Trophy,
   LogOut,
+  LogIn,
   Check,
+  UserRound,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 
@@ -15,6 +17,8 @@ export default function Navbar({
   onSelectTab,
   activeTaskCount,
   profile,
+  isGuest,
+  onOpenAuth,
   onSignOut,
 }) {
   const tabs = [
@@ -45,14 +49,18 @@ export default function Navbar({
                 <span className="font-bold text-white tracking-tight text-lg leading-none">
                   SheetTrack
                 </span>
-                {!isSupabaseConfigured && (
+                {isGuest ? (
+                  <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    Guest
+                  </span>
+                ) : !isSupabaseConfigured ? (
                   <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
                     Demo
                   </span>
-                )}
+                ) : null}
               </div>
               <p className="text-[11px] text-slate-400 hidden sm:block">
-                Excel Practice & Auto-Grader
+                Excel Practice &amp; Auto-Grader
               </p>
             </div>
           </div>
@@ -91,7 +99,7 @@ export default function Navbar({
           </nav>
 
           {/* Right User + Live Done Counter */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
               <Check className="w-3.5 h-3.5 stroke-[3]" />
               <span>
@@ -99,22 +107,34 @@ export default function Navbar({
               </span>
             </div>
 
-            <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-800">
-              <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-emerald-300 uppercase">
-                {(profile?.display_name || 'U').slice(0, 2)}
-              </div>
-              <span className="text-sm font-medium text-slate-200 max-w-[120px] truncate">
-                {profile?.display_name}
-              </span>
-            </div>
+            {isGuest ? (
+              <button
+                onClick={onOpenAuth}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In / Join</span>
+              </button>
+            ) : (
+              <>
+                <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-800">
+                  <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-emerald-300 uppercase">
+                    {(profile?.display_name || 'U').slice(0, 2)}
+                  </div>
+                  <span className="text-sm font-medium text-slate-200 max-w-[120px] truncate">
+                    {profile?.display_name}
+                  </span>
+                </div>
 
-            <button
-              onClick={onSignOut}
-              title="Sign Out"
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+                <button
+                  onClick={onSignOut}
+                  title="Sign Out"
+                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -149,6 +169,11 @@ export default function Navbar({
               </button>
             );
           })}
+          {isGuest && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-slate-900 text-slate-400 border border-slate-800 whitespace-nowrap">
+              <UserRound className="w-3 h-3" /> Guest
+            </span>
+          )}
         </nav>
       </div>
     </header>

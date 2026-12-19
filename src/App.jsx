@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Sparkles, LogIn } from 'lucide-react';
 import AuthGate from './components/AuthGate';
 import Navbar from './components/Navbar';
 import TasksTab from './components/TasksTab';
@@ -17,18 +17,56 @@ import {
   fetchUserSubmissions,
   recordGradedSubmission,
   fetchLeaderboard,
+  sortLeaderboard,
   subscribeToRealtimeUpdates,
 } from './lib/dataService';
 import {
   TEMPLATES,
   generateTaskByTemplate,
   generateTaskByTier,
+  generateInitialTaskSet,
 } from './lib/taskGenerator';
 import { supabase, isSupabaseConfigured } from './lib/supabaseClient';
+
+const GUEST_PREVIEW_FRIENDS = [
+  {
+    id: 'guest-sample-1',
+    display_name: 'Wanjiku N.',
+    tasks_completed: 8,
+    total_submissions: 9,
+    passed_submissions: 8,
+  },
+  {
+    id: 'guest-sample-2',
+    display_name: 'Kamau M.',
+    tasks_completed: 5,
+    total_submissions: 6,
+    passed_submissions: 5,
+  },
+  {
+    id: 'guest-sample-3',
+    display_name: 'Achieng P.',
+    tasks_completed: 3,
+    total_submissions: 4,
+    passed_submissions: 3,
+  },
+];
+
+function createGuestProfile() {
+  return {
+    id: 'guest-visitor',
+    display_name: 'Guest',
+    isGuest: true,
+    tasks_completed: 0,
+    total_submissions: 0,
+    passed_submissions: 0,
+  };
+}
 
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [profile, setProfile] = useState(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [activeTab, setActiveTab] = useState('tasks');
 
   const [tasks, setTasks] = useState([]);
@@ -42,6 +80,8 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState(null);
 
+  const isGuest = Boolean(!profile || profile.isGuest);
+
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => {
@@ -49,38 +89,55 @@ export default function App() {
     }, 3500);
   }, []);
 
-  const loadWorkspaceData = useCallback(async (activeProfile) => {
-    if (!activeProfile) return;
-    setRefreshing(true);
-    try {
-      const [allTasks, myTasks, mySubs, board, freshProfile] =
-        await Promise.all([
-          fetchAllTasks(),
-          fetchUserTasks(activeProfile.id),
-          fetchUserSubmissions(activeProfile.id),
-          fetchLeaderboard(),
-          getActiveSessionProfile(),
-        ]);
+  const initGuestDashboard = useCallback(() => {
+    const guestProfile = createGuestProfile();
+    const initialTasks = generateInitialTaskSet().map((t) => ({
+      ...t,
+      created_at: new Date().toISOString(),
+    }));
+    setProfile(guestProfile);
+    setTasks(initialTasks);
+    setUserTasks([]);
+    setSubmissions([]);
+    setLeaderboard(sortLeaderboard([guestProfile, ...GUEST_PREVIEW_FRIENDS]));
+    setSelectedGraderTaskId(initialTasks[0]?.id || '');
+  }, []);
 
-      setTasks(allTasks);
-      setUserTasks(myTasks);
-      setSubmissions(mySubs);
-      setLeaderboard(board);
-      if (freshProfile) setProfile(freshProfile);
+  const loadWorkspaceData = useCallback(
+    async (activeProfile) => {
+      if (!activeProfile || activeProfile.isGuest) return;
+      setRefreshing(true);
+      try {
+        const [allTasks, myTasks, mySubs, board, freshProfile] =
+          await Promise.all([
+            fetchAllTasks(),
+            fetchUserTasks(activeProfile.id),
+            fetchUserSubmissions(activeProfile.id),
+            fetchLeaderboard(),
+            getActiveSessionProfile(),
+          ]);
 
-      setSelectedGraderTaskId((prev) => {
-        if (prev && allTasks.some((t) => t.id === prev)) return prev;
-        const firstActive = myTasks.find((ut) => ut.status !== 'done');
-        return firstActive?.task_id || allTasks[0]?.id || '';
-      });
-    } catch (err) {
-      showToast(err?.message || 'Failed to sync workspace data.', 'error');
-    } finally {
-      setRefreshing(false);
-    }
-  }, [showToast]);
+        setTasks(allTasks);
+        setUserTasks(myTasks);
+        setSubmissions(mySubs);
+        setLeaderboard(board);
+        if (freshProfile) setProfile(freshProfile);
 
-  // Initial session check
+        setSelectedGraderTaskId((prev) => {
+          if (prev && allTasks.some((t) => t.id === prev)) return prev;
+          const firstActive = myTasks.find((ut) => ut.status !== 'done');
+          return firstActive?.task_id || allTasks[0]?.id || '';
+        });
+      } catch (err) {
+        showToast(err?.message || 'Failed to sync workspace data.', 'error');
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [showToast]
+  );
+
+  // Initial session check — falls back directly into Guest Dashboard when signed out
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -89,22 +146,30 @@ export default function App() {
         if (mounted && p) {
           setProfile(p);
           await loadWorkspaceData(p);
+        } else if (mounted) {
+          initGuestDashboard();
         }
+      } catch {
+        if (mounted) initGuestDashboard();
       } finally {
         if (mounted) setBooting(false);
       }
     })();
 
-    if (!isSupabaseConfigured) return () => { mounted = false; };
+    if (!isSupabaseConfigured)
+      return () => {
+        mounted = false;
+      };
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event) => {
       if (event === 'SIGNED_OUT') {
-        setProfile(null);
+        initGuestDashboard();
       } else if (event === 'SIGNED_IN') {
         const p = await getActiveSessionProfile();
         if (p) {
+          setShowAuthModal(false);
           setProfile(p);
           loadWorkspaceData(p);
         }
@@ -115,11 +180,11 @@ export default function App() {
       mounted = false;
       subscription?.unsubscribe();
     };
-  }, [loadWorkspaceData]);
+  }, [loadWorkspaceData, initGuestDashboard]);
 
-  // Realtime leaderboard & shared task updates when Supabase is configured
+  // Realtime leaderboard & shared task updates when signed in with Supabase
   useEffect(() => {
-    if (!profile) return;
+    if (!profile || profile.isGuest) return;
     const unsubscribe = subscribeToRealtimeUpdates(
       async () => {
         const board = await fetchLeaderboard();
@@ -149,22 +214,38 @@ export default function App() {
   );
 
   async function handleAuthenticated(newProfile) {
+    setShowAuthModal(false);
     setProfile(newProfile);
     await loadWorkspaceData(newProfile);
+    showToast(`Welcome, ${newProfile.display_name}! Synced with live leaderboard.`);
   }
 
   async function handleSignOut() {
     await signOutUser();
-    setProfile(null);
-    setTasks([]);
-    setUserTasks([]);
-    setSubmissions([]);
-    setLeaderboard([]);
+    initGuestDashboard();
     setActiveTab('tasks');
+    showToast('Signed out — browsing in Guest Mode.');
   }
 
   async function handleStartTask(task) {
-    if (!profile) return;
+    if (isGuest) {
+      if (!userTasks.some((ut) => ut.task_id === task.id)) {
+        const entry = {
+          id: `guest-ut-${Date.now()}`,
+          user_id: profile.id,
+          task_id: task.id,
+          status: 'in_progress',
+          best_score: 0,
+          started_at: new Date().toISOString(),
+          completed_at: null,
+        };
+        setUserTasks((prev) => [entry, ...prev]);
+      }
+      setSelectedGraderTaskId(task.id);
+      showToast(`Added "${task.title}" to My Tasks (Guest session).`);
+      return;
+    }
+
     try {
       const entry = await startUserTask(profile.id, task.id);
       setUserTasks((prev) => {
@@ -179,7 +260,6 @@ export default function App() {
   }
 
   async function handleGenerateNewTask(templateChoice) {
-    if (!profile) return;
     setGenerating(true);
     try {
       const templateId =
@@ -187,6 +267,14 @@ export default function App() {
           ? TEMPLATES[Math.floor(Math.random() * TEMPLATES.length)].id
           : templateChoice;
       const freshTask = generateTaskByTemplate(templateId);
+
+      if (isGuest) {
+        const guestTask = { ...freshTask, created_at: new Date().toISOString() };
+        setTasks((prev) => [guestTask, ...prev]);
+        showToast(`Generated "${guestTask.title}"!`);
+        return;
+      }
+
       const saved = await saveNewTask(freshTask, profile.id);
       setTasks((prev) => [saved, ...prev]);
       showToast(`Generated "${saved.title}"!`);
@@ -198,7 +286,86 @@ export default function App() {
   }
 
   async function handleSubmissionGraded(task, gradeResult) {
-    if (!profile) return { generatedNextTask: null };
+    if (isGuest) {
+      const now = new Date().toISOString();
+      const newSub = {
+        id: `guest-sub-${Date.now()}`,
+        user_id: profile.id,
+        task_id: task.id,
+        task_title: task.title,
+        file_name: gradeResult.fileName,
+        score: gradeResult.score,
+        formula_error_count: gradeResult.formulaErrors.length,
+        passed: gradeResult.passed,
+        diagnostics: gradeResult.diagnostics,
+        created_at: now,
+      };
+
+      const nextSubs = [newSub, ...submissions];
+      setSubmissions(nextSubs);
+
+      // Update guest userTasks
+      const existingIdx = userTasks.findIndex((ut) => ut.task_id === task.id);
+      let nextUserTasks;
+      if (existingIdx === -1) {
+        nextUserTasks = [
+          {
+            id: `guest-ut-${Date.now()}`,
+            user_id: profile.id,
+            task_id: task.id,
+            status: gradeResult.passed ? 'done' : 'in_progress',
+            best_score: gradeResult.score,
+            started_at: now,
+            completed_at: gradeResult.passed ? now : null,
+          },
+          ...userTasks,
+        ];
+      } else {
+        nextUserTasks = userTasks.map((ut, idx) =>
+          idx === existingIdx
+            ? {
+                ...ut,
+                best_score: Math.max(ut.best_score || 0, gradeResult.score),
+                status:
+                  ut.status === 'done' || gradeResult.passed
+                    ? 'done'
+                    : 'in_progress',
+                completed_at: ut.completed_at || (gradeResult.passed ? now : null),
+              }
+            : ut
+        );
+      }
+      setUserTasks(nextUserTasks);
+
+      const doneCount = nextUserTasks.filter((ut) => ut.status === 'done').length;
+      const passedCount = nextSubs.filter((s) => s.passed).length;
+      const updatedGuest = {
+        ...profile,
+        tasks_completed: doneCount,
+        total_submissions: nextSubs.length,
+        passed_submissions: passedCount,
+      };
+      setProfile(updatedGuest);
+      setLeaderboard(sortLeaderboard([updatedGuest, ...GUEST_PREVIEW_FRIENDS]));
+
+      let generatedNextTask = null;
+      if (gradeResult.passed) {
+        generatedNextTask = {
+          ...generateTaskByTier(task.tier),
+          created_at: now,
+        };
+        setTasks((prev) => [generatedNextTask, ...prev]);
+        showToast(
+          `Passed (${gradeResult.score}%)! Sign in to save Done ✓ to the live leaderboard.`
+        );
+      } else {
+        showToast(
+          `Graded at ${gradeResult.score}%. Review the Fix rows and try again.`,
+          'error'
+        );
+      }
+      return { generatedNextTask };
+    }
 
     await recordGradedSubmission(profile.id, task, gradeResult);
 
@@ -236,10 +403,6 @@ export default function App() {
     );
   }
 
-  if (!profile) {
-    return <AuthGate onAuthenticated={handleAuthenticated} />;
-  }
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
       <Navbar
@@ -247,8 +410,32 @@ export default function App() {
         onSelectTab={setActiveTab}
         activeTaskCount={activeTaskCount}
         profile={profile}
+        isGuest={isGuest}
+        onOpenAuth={() => setShowAuthModal(true)}
         onSignOut={handleSignOut}
       />
+
+      {/* Guest Dashboard Banner */}
+      {isGuest && (
+        <div className="bg-gradient-to-r from-emerald-950/70 via-slate-900 to-slate-900 border-b border-emerald-500/25">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs text-slate-200">
+              <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong className="text-emerald-300">Guest Dashboard:</strong>{' '}
+                Explore all Excel templates, download styled .xlsx workbooks &amp; 2-page PDF guides, and test the Auto-Grader. Sign in to save your Done ✓ progress and appear on the live Friends Leaderboard.
+              </span>
+            </div>
+            <button
+              onClick={() => setShowAuthModal(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Sign In to Save Progress
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toast && (
@@ -311,13 +498,24 @@ export default function App() {
             profile={profile}
             leaderboard={leaderboard}
             submissions={submissions}
-            onRefresh={() => loadWorkspaceData(profile)}
+            onRefresh={() =>
+              isGuest
+                ? showToast('Sign in to sync live scores from friends.')
+                : loadWorkspaceData(profile)
+            }
             refreshing={refreshing}
           />
         )}
       </main>
 
       <GuideModal task={guideTask} onClose={() => setGuideTask(null)} />
+
+      {showAuthModal && (
+        <AuthGate
+          onAuthenticated={handleAuthenticated}
+          onClose={() => setShowAuthModal(false)}
+        />
+      )}
 
       <footer className="border-t border-slate-900 py-5 text-center text-xs text-slate-500">
         SheetTrack — Multi-user Excel practice &amp; automated .xlsx grading

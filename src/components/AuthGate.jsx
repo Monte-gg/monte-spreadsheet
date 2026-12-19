@@ -1,5 +1,12 @@
-import React, { useState } from 'react';
-import { FileSpreadsheet, CheckCircle2, Users, Sparkles, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+  FileSpreadsheet,
+  CheckCircle2,
+  Users,
+  Sparkles,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 import {
   signInWithEmail,
@@ -7,7 +14,7 @@ import {
   signInDemoMode,
 } from '../lib/dataService';
 
-export default function AuthGate({ onAuthenticated }) {
+export default function AuthGate({ onAuthenticated, onClose }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -15,6 +22,15 @@ export default function AuthGate({ onAuthenticated }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+
+  useEffect(() => {
+    if (!onClose) return;
+    function onKeyDown(e) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -57,10 +73,30 @@ export default function AuthGate({ onAuthenticated }) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Sign in or join SheetTrack"
+    >
+      <div
+        className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sign in dialog"
+            className="absolute -top-3 -right-3 z-10 p-2 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white shadow-lg transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+
         {/* Left Brand Panel */}
-        <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/50 border border-slate-800 p-8 flex flex-col justify-between">
+        <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/60 border border-slate-800 p-8 flex flex-col justify-between">
           <div>
             <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold mb-6">
               <FileSpreadsheet className="w-4 h-4" />
@@ -70,8 +106,8 @@ export default function AuthGate({ onAuthenticated }) {
               Master Excel with friends, graded automatically.
             </h1>
             <p className="text-slate-400 text-sm leading-relaxed mb-8">
-              Generate randomized .xlsx practice workbooks, write real formulas,
-              and get instant cell-by-cell grading with a shared Friends Leaderboard.
+              Generate randomized .xlsx practice workbooks, follow 2-page PDF guides,
+              and get instant cell-by-cell grading on a shared Friends Leaderboard.
             </p>
 
             <div className="space-y-4">
@@ -81,10 +117,10 @@ export default function AuthGate({ onAuthenticated }) {
                 </div>
                 <div>
                   <p className="text-sm font-medium text-slate-200">
-                    Randomized .xlsx Workbooks
+                    Styled .xlsx Workbooks + 2-Page PDFs
                   </p>
                   <p className="text-xs text-slate-400">
-                    Beginner to Pro templates with worked Row 2 examples and Instructions tabs.
+                    Beginner to Pro multi-tab templates with worked examples and Plan &amp; Checklist tabs.
                   </p>
                 </div>
               </div>
@@ -124,7 +160,7 @@ export default function AuthGate({ onAuthenticated }) {
             {isSupabaseConfigured ? (
               <span>Connected to live Supabase backend</span>
             ) : (
-              <span>Running in Local Demo Mode (add Supabase keys in .env to sync across laptops)</span>
+              <span>Running in Local Demo Mode (saved in this browser)</span>
             )}
           </div>
         </div>
@@ -141,10 +177,10 @@ export default function AuthGate({ onAuthenticated }) {
             </h2>
             <p className="text-sm text-slate-400 mt-1">
               {!isSupabaseConfigured
-                ? 'Pick a display name to practice right away. Your progress saves in this browser.'
+                ? 'Pick a display name to save your progress in this browser.'
                 : mode === 'signin'
-                ? 'Log in to sync your tasks and Friends Leaderboard.'
-                : 'Sign up with your name and email to join the shared leaderboard.'}
+                ? 'Log in to save your Done ✓ ticks and join the Friends Leaderboard.'
+                : 'Sign up with your name and email to track progress across laptops.'}
             </p>
           </div>
 
@@ -156,7 +192,7 @@ export default function AuthGate({ onAuthenticated }) {
                   setMode('signin');
                   setError('');
                 }}
-                className={`py-2 text-sm font-medium rounded-lg transition-colors ${
+                className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                   mode === 'signin'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-400 hover:text-slate-200'
@@ -170,7 +206,7 @@ export default function AuthGate({ onAuthenticated }) {
                   setMode('signup');
                   setError('');
                 }}
-                className={`py-2 text-sm font-medium rounded-lg transition-colors ${
+                className={`py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
                   mode === 'signup'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-400 hover:text-slate-200'
@@ -253,6 +289,16 @@ export default function AuthGate({ onAuthenticated }) {
                 ? 'Sign In'
                 : 'Create Account'}
             </button>
+
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-2 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium text-xs transition-colors cursor-pointer"
+              >
+                Continue Browsing as Guest
+              </button>
+            )}
           </form>
         </div>
       </div>
