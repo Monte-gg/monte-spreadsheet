@@ -1,722 +1,896 @@
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import { getTaskGuide } from './taskGenerator.js';
 
-function setCell(ws, ref, cellObj) {
-  ws[ref] = cellObj;
+// Palette (ARGB)
+const NAVY_TEAL = 'FF0F2942';
+const HEADER_DARK = 'FF134E4A';
+const SUBTITLE_BG = 'FFE6F4F1';
+const INPUT_BLUE = 'FFEFF6FF';
+const TOTAL_GREEN = 'FFDCFCE7';
+const EXAMPLE_TINT = 'FFF8FAFC';
+const BORDER_GRAY = 'FFCBD5E1';
+const TEXT_DARK = 'FF0F172A';
+const TEXT_GREEN = 'FF065F46';
+const TEXT_MUTED = 'FF334155';
+const WHITE = 'FFFFFFFF';
+
+const THIN_BORDER = {
+  top: { style: 'thin', color: { argb: BORDER_GRAY } },
+  left: { style: 'thin', color: { argb: BORDER_GRAY } },
+  bottom: { style: 'thin', color: { argb: BORDER_GRAY } },
+  right: { style: 'thin', color: { argb: BORDER_GRAY } },
+};
+
+const TOTAL_BORDER = {
+  top: { style: 'thin', color: { argb: 'FF059669' } },
+  left: { style: 'thin', color: { argb: BORDER_GRAY } },
+  bottom: { style: 'double', color: { argb: 'FF059669' } },
+  right: { style: 'thin', color: { argb: BORDER_GRAY } },
+};
+
+function addTitleBanners(ws, lastColLetter, title, subtitle) {
+  ws.mergeCells(`A1:${lastColLetter}1`);
+  const titleCell = ws.getCell('A1');
+  titleCell.value = title;
+  titleCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: WHITE } };
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY_TEAL } };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  ws.getRow(1).height = 30;
+
+  ws.mergeCells(`A2:${lastColLetter}2`);
+  const subCell = ws.getCell('A2');
+  subCell.value = subtitle;
+  subCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: TEXT_MUTED } };
+  subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SUBTITLE_BG } };
+  subCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  ws.getRow(2).height = 20;
+
+  ws.getRow(3).height = 8;
 }
 
-// Blank cell explicitly formatted as General (never Text/@) so WPS Spreadsheets
-// evaluates typed IF / Status formulas immediately.
-function setBlankGeneralCell(ws, ref) {
-  ws[ref] = { t: 'z', z: 'General' };
+function styleHeaderRow(ws, rowNum, colCount, startCol = 1) {
+  ws.getRow(rowNum).height = 24;
+  for (let c = startCol; c < startCol + colCount; c++) {
+    const cell = ws.getRow(rowNum).getCell(c);
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: WHITE } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: HEADER_DARK } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = THIN_BORDER;
+  }
 }
 
-function finalizeSheetRange(ws, maxColIdx, maxRowNum) {
-  ws['!ref'] = XLSX.utils.encode_range({
-    s: { c: 0, r: 0 },
-    e: { c: maxColIdx, r: maxRowNum - 1 },
+function styleDataCell(cell, { numFmt = null, fillArgb = null, bold = false, align = 'left', isTotal = false } = {}) {
+  cell.font = {
+    name: 'Calibri',
+    size: 10,
+    bold: bold || isTotal,
+    color: { argb: isTotal ? TEXT_GREEN : TEXT_DARK },
+  };
+  if (isTotal) {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TOTAL_GREEN } };
+    cell.border = TOTAL_BORDER;
+  } else {
+    if (fillArgb) {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillArgb } };
+    }
+    cell.border = THIN_BORDER;
+  }
+  cell.alignment = { vertical: 'middle', horizontal: align };
+  if (numFmt) {
+    cell.numFmt = numFmt;
+  }
+}
+
+function autoFitColumns(ws, minWidth = 11, maxWidth = 36) {
+  ws.columns.forEach((col) => {
+    let maxLen = minWidth;
+    col.eachCell({ includeEmpty: false }, (cell, rowNum) => {
+      // Skip merged title/subtitle rows 1-2
+      if (rowNum <= 2) return;
+      let text = '';
+      if (cell.value && typeof cell.value === 'object' && cell.value.formula) {
+        text = cell.value.result !== undefined ? String(cell.value.result) : '123,456';
+      } else if (cell.value !== null && cell.value !== undefined) {
+        text = String(cell.value);
+      }
+      maxLen = Math.max(maxLen, text.length + 3);
+    });
+    col.width = Math.min(maxWidth, Math.max(minWidth, maxLen));
   });
 }
 
 // ---------------------------------------------------------------------------
-// 1. Mini-Shop Daily Profit & Restock
+// 1. BEGINNER: Nairobi Mini-Shop Daily Profit & Restock (15 Items)
 // ---------------------------------------------------------------------------
-function buildMiniShopSheet(task) {
+function populateNairobiMiniShop(wb, task) {
   const { rows, restockThreshold } = task.seed_data;
-  const ws = {};
+  const ws = wb.addWorksheet('ShopTracker', { views: [{ state: 'frozen', ySplit: 4 }] });
+
+  addTitleBanners(
+    ws,
+    'H',
+    task.title,
+    'Nairobi Retail Practice (KES)  •  Row 5 is pre-filled as a worked example. Fill blue cells with live formulas.'
+  );
 
   const headers = [
     'Item Name',
     'Category',
-    'Unit Cost',
-    'Unit Price',
+    'Unit Cost (KES)',
+    'Unit Price (KES)',
     'Units Sold',
     'Stock Left',
-    'Daily Profit',
+    'Daily Profit (KES)',
     'Restock Alert',
   ];
-  headers.forEach((h, idx) => {
-    setCell(ws, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h });
-  });
+  ws.getRow(4).values = headers;
+  styleHeaderRow(ws, 4, headers.length);
 
   rows.forEach((row, idx) => {
-    const r = idx + 2;
-    setCell(ws, `A${r}`, { t: 's', v: row.name });
-    setCell(ws, `B${r}`, { t: 's', v: row.category });
-    setCell(ws, `C${r}`, { t: 'n', v: row.unitCost });
-    setCell(ws, `D${r}`, { t: 'n', v: row.unitPrice });
-    setCell(ws, `E${r}`, { t: 'n', v: row.unitsSold });
-    setCell(ws, `F${r}`, { t: 'n', v: row.stockLeft });
+    const r = idx + 5;
+    const rowObj = ws.getRow(r);
+    rowObj.height = 19;
+    rowObj.getCell(1).value = row.name;
+    rowObj.getCell(2).value = row.category;
+    rowObj.getCell(3).value = row.unitCost;
+    rowObj.getCell(4).value = row.unitPrice;
+    rowObj.getCell(5).value = row.unitsSold;
+    rowObj.getCell(6).value = row.stockLeft;
+
+    styleDataCell(rowObj.getCell(1), { align: 'left' });
+    styleDataCell(rowObj.getCell(2), { align: 'center' });
+    styleDataCell(rowObj.getCell(3), { numFmt: '#,##0', align: 'right' });
+    styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', align: 'right' });
+    styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', align: 'right' });
+    styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', align: 'right' });
 
     if (idx === 0) {
-      setCell(ws, `G${r}`, { t: 'n', f: '(D2-C2)*E2', v: row.profit, z: 'General' });
-      setCell(ws, `H${r}`, {
-        t: 's',
-        f: `IF(F2<${restockThreshold},"RESTOCK","OK")`,
-        v: row.alert,
-        z: 'General',
-      });
+      rowObj.getCell(7).value = { formula: '(D5-C5)*E5', result: row.profit };
+      rowObj.getCell(8).value = {
+        formula: `IF(F5<${restockThreshold},"RESTOCK","OK")`,
+        result: row.alert,
+      };
+      styleDataCell(rowObj.getCell(7), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(8), { numFmt: 'General', fillArgb: EXAMPLE_TINT, align: 'center' });
     } else {
-      setBlankGeneralCell(ws, `G${r}`);
-      setBlankGeneralCell(ws, `H${r}`);
+      rowObj.getCell(7).value = null;
+      rowObj.getCell(8).value = null;
+      styleDataCell(rowObj.getCell(7), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(8), { numFmt: 'General', fillArgb: INPUT_BLUE, align: 'center' });
     }
   });
 
-  setCell(ws, 'A9', { t: 's', v: 'Total Daily Profit' });
-  setCell(ws, 'A10', { t: 's', v: 'Beverage Category Profit' });
-  setCell(ws, 'A11', { t: 's', v: 'Items Needing Restock' });
-  setCell(ws, 'A12', { t: 's', v: 'Total Units Sold' });
+  // Summary KPI Block (A21:C26)
+  ws.getRow(21).values = ['Daily Shop KPI Summary', 'Formula Output', 'Formula Hint'];
+  styleHeaderRow(ws, 21, 3);
 
-  ['B9', 'B10', 'B11', 'B12'].forEach((ref) => setBlankGeneralCell(ws, ref));
-
-  setCell(ws, 'C9', { t: 's', v: '<- Use SUM(G2:G7)' });
-  setCell(ws, 'C10', { t: 's', v: '<- Use SUMIF for "Beverage"' });
-  setCell(ws, 'C11', { t: 's', v: '<- Use COUNTIF for "RESTOCK"' });
-  setCell(ws, 'C12', { t: 's', v: '<- Use SUM(E2:E7)' });
-
-  finalizeSheetRange(ws, 7, 12);
-  ws['!cols'] = [
-    { wch: 24 },
-    { wch: 14 },
-    { wch: 26 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 15 },
-    { wch: 16 },
+  const kpis = [
+    { r: 22, label: 'Total Daily Profit (KES)', hint: '=SUM(G5:G19)', fmt: '#,##0', isTotal: true },
+    { r: 23, label: 'Beverage Category Profit (KES)', hint: '=SUMIF(B5:B19,"Beverage",G5:G19)', fmt: '#,##0', isTotal: false },
+    { r: 24, label: 'Pantry Category Profit (KES)', hint: '=SUMIF(B5:B19,"Pantry",G5:G19)', fmt: '#,##0', isTotal: false },
+    { r: 25, label: 'Items Needing Restock', hint: '=COUNTIF(H5:H19,"RESTOCK")', fmt: '#,##0', isTotal: false },
+    { r: 26, label: 'Total Units Sold', hint: '=SUM(E5:E19)', fmt: '#,##0', isTotal: true },
   ];
-  return [{ name: 'ShopTracker', ws }];
+
+  kpis.forEach((k) => {
+    const rowObj = ws.getRow(k.r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = k.label;
+    rowObj.getCell(2).value = null;
+    rowObj.getCell(3).value = k.hint;
+    styleDataCell(rowObj.getCell(1), { bold: true, isTotal: k.isTotal });
+    styleDataCell(rowObj.getCell(2), { numFmt: k.fmt, fillArgb: k.isTotal ? null : INPUT_BLUE, align: 'right', isTotal: k.isTotal });
+    styleDataCell(rowObj.getCell(3), { align: 'left' });
+  });
+
+  autoFitColumns(ws);
 }
 
 // ---------------------------------------------------------------------------
-// 2. Delivery Rider Weekly KPI Tracker
+// 2. INTERMEDIATE: Nairobi Delivery Riders Log (15 Trips)
 // ---------------------------------------------------------------------------
-function buildDeliveryRiderSheet(task) {
-  const { rows, weeklyTarget } = task.seed_data;
-  const ws = {};
+function populateNairobiDeliveryRiders(wb, task) {
+  const { rows, highValueThreshold } = task.seed_data;
+  const ws = wb.addWorksheet('RiderLog', { views: [{ state: 'frozen', ySplit: 4 }] });
+
+  addTitleBanners(
+    ws,
+    'H',
+    task.title,
+    'Nairobi Last-Mile Dispatch (KES)  •  Row 5 is pre-filled as a worked example. Fill blue cells with live formulas.'
+  );
 
   const headers = [
-    'Rider Name',
+    'Trip ID',
+    'Rider',
     'Zone',
-    'Mon',
-    'Tue',
-    'Wed',
-    'Thu',
-    'Fri',
-    'Weekly Total',
-    'Daily Avg',
-    'Target Status',
+    'Distance (km)',
+    'Base Fee (KES)',
+    'Rate/Km (KES)',
+    'Trip Revenue (KES)',
+    'Performance Flag',
   ];
-  headers.forEach((h, idx) => {
-    setCell(ws, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h });
-  });
+  ws.getRow(4).values = headers;
+  styleHeaderRow(ws, 4, headers.length);
 
   rows.forEach((row, idx) => {
-    const r = idx + 2;
-    setCell(ws, `A${r}`, { t: 's', v: row.name });
-    setCell(ws, `B${r}`, { t: 's', v: row.zone });
-    setCell(ws, `C${r}`, { t: 'n', v: row.mon });
-    setCell(ws, `D${r}`, { t: 'n', v: row.tue });
-    setCell(ws, `E${r}`, { t: 'n', v: row.wed });
-    setCell(ws, `F${r}`, { t: 'n', v: row.thu });
-    setCell(ws, `G${r}`, { t: 'n', v: row.fri });
+    const r = idx + 5;
+    const rowObj = ws.getRow(r);
+    rowObj.height = 19;
+    rowObj.getCell(1).value = row.tripId;
+    rowObj.getCell(2).value = row.rider;
+    rowObj.getCell(3).value = row.zone;
+    rowObj.getCell(4).value = row.distanceKm;
+    rowObj.getCell(5).value = row.baseFee;
+    rowObj.getCell(6).value = row.ratePerKm;
+
+    styleDataCell(rowObj.getCell(1), { align: 'center' });
+    styleDataCell(rowObj.getCell(2), { align: 'left' });
+    styleDataCell(rowObj.getCell(3), { align: 'center' });
+    styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', align: 'right' });
+    styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', align: 'right' });
+    styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', align: 'right' });
 
     if (idx === 0) {
-      setCell(ws, `H${r}`, { t: 'n', f: 'SUM(C2:G2)', v: row.total, z: 'General' });
-      setCell(ws, `I${r}`, { t: 'n', f: 'AVERAGE(C2:G2)', v: row.avg, z: 'General' });
-      setCell(ws, `J${r}`, {
-        t: 's',
-        f: `IF(H2>=${weeklyTarget},"TARGET MET","BELOW TARGET")`,
-        v: row.status,
-        z: 'General',
-      });
+      rowObj.getCell(7).value = { formula: 'E5+D5*F5', result: row.revenue };
+      rowObj.getCell(8).value = {
+        formula: `IF(G5>=${highValueThreshold},"HIGH VALUE","STANDARD")`,
+        result: row.flag,
+      };
+      styleDataCell(rowObj.getCell(7), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(8), { numFmt: 'General', fillArgb: EXAMPLE_TINT, align: 'center' });
     } else {
-      setBlankGeneralCell(ws, `H${r}`);
-      setBlankGeneralCell(ws, `I${r}`);
-      setBlankGeneralCell(ws, `J${r}`);
+      rowObj.getCell(7).value = null;
+      rowObj.getCell(8).value = null;
+      styleDataCell(rowObj.getCell(7), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(8), { numFmt: 'General', fillArgb: INPUT_BLUE, align: 'center' });
     }
   });
 
-  setCell(ws, 'A9', { t: 's', v: 'Fleet Total Trips' });
-  setCell(ws, 'A10', { t: 's', v: 'Highest Weekly Trips' });
-  setCell(ws, 'A11', { t: 's', v: 'Fleet Daily Average' });
-  setCell(ws, 'A12', { t: 's', v: 'North Zone Total Trips' });
-  ['B9', 'B10', 'B11', 'B12'].forEach((ref) => setBlankGeneralCell(ws, ref));
+  ws.getRow(21).values = ['Fleet & Zone KPI Summary', 'Formula Output', 'Formula Hint'];
+  styleHeaderRow(ws, 21, 3);
 
-  setCell(ws, 'C9', { t: 's', v: '<- Use SUM' });
-  setCell(ws, 'C10', { t: 's', v: '<- Use MAX' });
-  setCell(ws, 'C11', { t: 's', v: '<- Use AVERAGE' });
-  setCell(ws, 'C12', { t: 's', v: '<- Use SUMIF for "North"' });
-
-  finalizeSheetRange(ws, 9, 12);
-  ws['!cols'] = [
-    { wch: 24 },
-    { wch: 12 },
-    { wch: 24 },
-    { wch: 9 },
-    { wch: 9 },
-    { wch: 9 },
-    { wch: 9 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 16 },
+  const kpis = [
+    { r: 22, label: 'Total Fleet Revenue (KES)', hint: '=SUM(G5:G19)', fmt: '#,##0', isTotal: true },
+    { r: 23, label: 'Average Trip Revenue (KES)', hint: '=AVERAGE(G5:G19)', fmt: '#,##0', isTotal: false },
+    { r: 24, label: 'Highest Single Trip (KES)', hint: '=MAX(G5:G19)', fmt: '#,##0', isTotal: false },
+    { r: 25, label: 'High Value Trips Count', hint: '=COUNTIF(H5:H19,"HIGH VALUE")', fmt: '#,##0', isTotal: false },
+    { r: 26, label: 'Westlands Zone Revenue (KES)', hint: '=SUMIF(C5:C19,"Westlands",G5:G19)', fmt: '#,##0', isTotal: false },
+    { r: 27, label: 'Kilimani Zone Revenue (KES)', hint: '=SUMIF(C5:C19,"Kilimani",G5:G19)', fmt: '#,##0', isTotal: false },
   ];
-  return [{ name: 'RiderKPI', ws }];
+
+  kpis.forEach((k) => {
+    const rowObj = ws.getRow(k.r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = k.label;
+    rowObj.getCell(2).value = null;
+    rowObj.getCell(3).value = k.hint;
+    styleDataCell(rowObj.getCell(1), { bold: true, isTotal: k.isTotal });
+    styleDataCell(rowObj.getCell(2), { numFmt: k.fmt, fillArgb: k.isTotal ? null : INPUT_BLUE, align: 'right', isTotal: k.isTotal });
+    styleDataCell(rowObj.getCell(3), { align: 'left' });
+  });
+
+  autoFitColumns(ws);
 }
 
 // ---------------------------------------------------------------------------
-// 3. Cohort Exam Analytics & Pass Tracker
+// 3. PRO 1: Wholesale Commission & 3-Month Cash Flow (18 Orders, Multi-Tab)
 // ---------------------------------------------------------------------------
-function buildStudentGradebookSheet(task) {
-  const { rows, passAvg } = task.seed_data;
-  const ws = {};
+function populateWholesaleCommissionCashFlow(wb, task) {
+  const { regions, months, products, orders, assumptions, cfMonths } = task.seed_data;
 
-  const headers = ['Student Name', 'Excel', 'SQL', 'Stats', 'Total Score', 'Average Score', 'Result'];
-  headers.forEach((h, idx) => {
-    setCell(ws, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h });
-  });
+  // TAB 1: Commission
+  const wsComm = wb.addWorksheet('Commission', { views: [{ state: 'frozen', ySplit: 4 }] });
+  addTitleBanners(
+    wsComm,
+    'K',
+    `${task.title} — Wholesale Orders & Commission`,
+    '18 Kenyan Wholesale Orders (KES)  •  Use VLOOKUP, Nested IF tiers, and mixed-$ SUMIFS Region × Month matrix.'
+  );
 
-  rows.forEach((row, idx) => {
-    const r = idx + 2;
-    setCell(ws, `A${r}`, { t: 's', v: row.student });
-    setCell(ws, `B${r}`, { t: 'n', v: row.excel });
-    setCell(ws, `C${r}`, { t: 'n', v: row.sql });
-    setCell(ws, `D${r}`, { t: 'n', v: row.stats });
-
-    if (idx === 0) {
-      setCell(ws, `E${r}`, { t: 'n', f: 'SUM(B2:D2)', v: row.total, z: 'General' });
-      setCell(ws, `F${r}`, { t: 'n', f: 'AVERAGE(B2:D2)', v: row.avg, z: 'General' });
-      setCell(ws, `G${r}`, {
-        t: 's',
-        f: `IF(F2>=${passAvg},"PASS","RETAKE")`,
-        v: row.result,
-        z: 'General',
-      });
-    } else {
-      setBlankGeneralCell(ws, `E${r}`);
-      setBlankGeneralCell(ws, `F${r}`);
-      setBlankGeneralCell(ws, `G${r}`);
-    }
-  });
-
-  setCell(ws, 'A9', { t: 's', v: 'Cohort Total Points' });
-  setCell(ws, 'A10', { t: 's', v: 'Cohort Mean Score' });
-  setCell(ws, 'A11', { t: 's', v: 'Highest Total Score' });
-  setCell(ws, 'A12', { t: 's', v: 'Students Passed' });
-  ['B9', 'B10', 'B11', 'B12'].forEach((ref) => setBlankGeneralCell(ws, ref));
-
-  setCell(ws, 'C9', { t: 's', v: '<- Use SUM(E2:E7)' });
-  setCell(ws, 'C10', { t: 's', v: '<- Use AVERAGE(F2:F7)' });
-  setCell(ws, 'C11', { t: 's', v: '<- Use MAX(E2:E7)' });
-  setCell(ws, 'C12', { t: 's', v: '<- Use COUNTIF(G2:G7,"PASS")' });
-
-  finalizeSheetRange(ws, 6, 12);
-  ws['!cols'] = [
-    { wch: 22 },
-    { wch: 12 },
-    { wch: 26 },
-    { wch: 10 },
-    { wch: 14 },
-    { wch: 15 },
-    { wch: 12 },
+  const commHeaders = [
+    'Order ID',
+    'Region',
+    'Month',
+    'Product',
+    'Units',
+    'Order Revenue (KES)',
+    'Commission Rate',
+    'Commission (KES)',
   ];
-  return [{ name: 'ExamScores', ws }];
-}
-
-// ---------------------------------------------------------------------------
-// 4. Linked 3-Month P&L Forecast
-// ---------------------------------------------------------------------------
-function buildPnLForecastSheet(task) {
-  const { assumptions, month1Preview } = task.seed_data;
-  const ws = {};
-
-  setCell(ws, 'A1', { t: 's', v: 'Model Assumptions' });
-  setCell(ws, 'B1', { t: 's', v: 'Input Value' });
-  setCell(ws, 'A2', { t: 's', v: 'Month 1 Base Revenue' });
-  setCell(ws, 'B2', { t: 'n', v: assumptions.baseRevenue });
-  setCell(ws, 'A3', { t: 's', v: 'Monthly Growth Rate' });
-  setCell(ws, 'B3', { t: 'n', v: assumptions.growthRate, z: '0.0%' });
-  setCell(ws, 'A4', { t: 's', v: 'COGS % of Revenue' });
-  setCell(ws, 'B4', { t: 'n', v: assumptions.cogsPct, z: '0.0%' });
-  setCell(ws, 'A5', { t: 's', v: 'Fixed Monthly OpEx' });
-  setCell(ws, 'B5', { t: 'n', v: assumptions.fixedOpEx });
-
-  setCell(ws, 'A7', { t: 's', v: 'P&L Line Item' });
-  setCell(ws, 'B7', { t: 's', v: 'Month 1 (Example)' });
-  setCell(ws, 'C7', { t: 's', v: 'Month 2' });
-  setCell(ws, 'D7', { t: 's', v: 'Month 3' });
-  setCell(ws, 'E7', { t: 's', v: 'Q1 Total' });
-
-  const labels = ['Revenue', 'COGS', 'Gross Profit', 'Fixed OpEx', 'Net Operating Income', 'Net Margin %'];
-  labels.forEach((lbl, idx) => setCell(ws, `A${8 + idx}`, { t: 's', v: lbl }));
-
-  setCell(ws, 'B8', { t: 'n', f: 'B2', v: month1Preview.rev1 });
-  setCell(ws, 'B9', { t: 'n', f: 'B8*$B$4', v: month1Preview.cogs1 });
-  setCell(ws, 'B10', { t: 'n', f: 'B8-B9', v: month1Preview.gp1 });
-  setCell(ws, 'B11', { t: 'n', f: '$B$5', v: month1Preview.opex1 });
-  setCell(ws, 'B12', { t: 'n', f: 'B10-B11', v: month1Preview.net1 });
-  setCell(ws, 'B13', { t: 'n', f: 'IFERROR(B12/B8,0)', v: month1Preview.margin1, z: '0.0%' });
-
-  for (let r = 8; r <= 13; r++) {
-    ['C', 'D', 'E'].forEach((c) => setBlankGeneralCell(ws, `${c}${r}`));
-  }
-
-  setCell(ws, 'A15', {
-    t: 's',
-    v: 'Fill C8:E13 using live formulas referencing B2:B5. Use SUM for Q1 Totals (E8:E12) and IFERROR for Net Margin % (C13:E13).',
+  commHeaders.forEach((h, i) => {
+    wsComm.getRow(4).getCell(i + 1).value = h;
   });
+  styleHeaderRow(wsComm, 4, 8, 1);
 
-  finalizeSheetRange(ws, 4, 15);
-  ws['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 15 }, { wch: 15 }, { wch: 15 }];
-  return [{ name: 'PnLForecast', ws }];
-}
+  // Lookup table J4:K7
+  wsComm.getCell('J4').value = 'Product';
+  wsComm.getCell('K4').value = 'Unit Price (KES)';
+  styleHeaderRow(wsComm, 4, 2, 10);
 
-// ---------------------------------------------------------------------------
-// 5. Multi-Branch Sales Matrix
-// ---------------------------------------------------------------------------
-function buildMultiBranchMatrixSheet(task) {
-  const { branches, products, transactions } = task.seed_data;
-  const ws = {};
-
-  setCell(ws, 'A1', { t: 's', v: 'Branch' });
-  setCell(ws, 'B1', { t: 's', v: 'Product' });
-  setCell(ws, 'C1', { t: 's', v: 'Units' });
-  setCell(ws, 'D1', { t: 's', v: 'Line Total' });
-
-  transactions.forEach((tx, idx) => {
-    const r = idx + 2;
-    setCell(ws, `A${r}`, { t: 's', v: tx.branch });
-    setCell(ws, `B${r}`, { t: 's', v: tx.product });
-    setCell(ws, `C${r}`, { t: 'n', v: tx.units });
-    if (idx === 0) {
-      setCell(ws, `D${r}`, { t: 'n', f: 'C2*VLOOKUP(B2,$F$2:$G$4,2,FALSE)', v: tx.lineTotal });
-    } else {
-      setBlankGeneralCell(ws, `D${r}`);
-    }
-  });
-
-  setCell(ws, 'F1', { t: 's', v: 'Product' });
-  setCell(ws, 'G1', { t: 's', v: 'Unit Rate' });
   products.forEach((p, idx) => {
-    const r = idx + 2;
-    setCell(ws, `F${r}`, { t: 's', v: p.name });
-    setCell(ws, `G${r}`, { t: 'n', v: p.rate });
+    const r = idx + 5;
+    wsComm.getCell(`J${r}`).value = p.name;
+    wsComm.getCell(`K${r}`).value = p.price;
+    styleDataCell(wsComm.getCell(`J${r}`), { fillArgb: EXAMPLE_TINT });
+    styleDataCell(wsComm.getCell(`K${r}`), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
   });
-
-  setCell(ws, 'F7', { t: 's', v: 'Branch \\ Product' });
-  setCell(ws, 'G7', { t: 's', v: products[0].name });
-  setCell(ws, 'H7', { t: 's', v: products[1].name });
-  setCell(ws, 'I7', { t: 's', v: products[2].name });
-  setCell(ws, 'J7', { t: 's', v: 'Branch Total' });
-
-  branches.forEach((b, idx) => setCell(ws, `F${8 + idx}`, { t: 's', v: b }));
-  setCell(ws, 'F11', { t: 's', v: 'Product Total' });
-
-  const g8Val = transactions
-    .filter((t) => t.branch === branches[0] && t.product === products[0].name)
-    .reduce((s, t) => s + t.lineTotal, 0);
-  const j8Val = transactions
-    .filter((t) => t.branch === branches[0])
-    .reduce((s, t) => s + t.lineTotal, 0);
-
-  setCell(ws, 'G8', { t: 'n', f: 'SUMIFS($D$2:$D$13,$A$2:$A$13,$F8,$B$2:$B$13,G$7)', v: g8Val });
-  setCell(ws, 'J8', { t: 'n', f: 'SUM(G8:I8)', v: j8Val });
-
-  for (let r = 8; r <= 11; r++) {
-    ['G', 'H', 'I', 'J'].forEach((c) => {
-      if (!ws[`${c}${r}`]) setBlankGeneralCell(ws, `${c}${r}`);
-    });
-  }
-
-  finalizeSheetRange(ws, 9, 13);
-  ws['!cols'] = [
-    { wch: 12 }, { wch: 13 }, { wch: 10 }, { wch: 14 }, { wch: 4 },
-    { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 15 },
-  ];
-  return [{ name: 'BranchMatrix', ws }];
-}
-
-// ---------------------------------------------------------------------------
-// 6. PRO MULTI-TAB: Wholesale Commission & 3-Month Cash Flow
-// ---------------------------------------------------------------------------
-function buildWholesaleCommissionCashFlowSheets(task) {
-  const { reps, months, products, orders, assumptions, cfMonths } = task.seed_data;
-
-  // Tab 1: Commission
-  const wsComm = {};
-  const headers = ['Order ID', 'Rep', 'Month', 'Product', 'Units', 'Order Revenue', 'Commission Rate', 'Commission Earned'];
-  headers.forEach((h, idx) => setCell(wsComm, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h }));
 
   orders.forEach((o, idx) => {
-    const r = idx + 2;
-    setCell(wsComm, `A${r}`, { t: 's', v: o.orderId });
-    setCell(wsComm, `B${r}`, { t: 's', v: o.rep });
-    setCell(wsComm, `C${r}`, { t: 's', v: o.month });
-    setCell(wsComm, `D${r}`, { t: 's', v: o.product });
-    setCell(wsComm, `E${r}`, { t: 'n', v: o.units });
+    const r = idx + 5;
+    const rowObj = wsComm.getRow(r);
+    rowObj.height = 19;
+    rowObj.getCell(1).value = o.orderId;
+    rowObj.getCell(2).value = o.region;
+    rowObj.getCell(3).value = o.month;
+    rowObj.getCell(4).value = o.product;
+    rowObj.getCell(5).value = o.units;
+
+    styleDataCell(rowObj.getCell(1), { align: 'center' });
+    styleDataCell(rowObj.getCell(2), { align: 'center' });
+    styleDataCell(rowObj.getCell(3), { align: 'center' });
+    styleDataCell(rowObj.getCell(4), { align: 'left' });
+    styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', align: 'right' });
 
     if (idx === 0) {
-      setCell(wsComm, `F${r}`, { t: 'n', f: 'E2*VLOOKUP(D2,$I$2:$J$4,2,FALSE)', v: o.revenue, z: 'General' });
-      setCell(wsComm, `G${r}`, { t: 'n', f: 'IF(F2>=12000,0.12,IF(F2>=6000,0.08,0.05))', v: o.commRate, z: 'General' });
-      setCell(wsComm, `H${r}`, { t: 'n', f: 'F2*G2', v: o.commEarned, z: 'General' });
+      rowObj.getCell(6).value = { formula: 'E5*VLOOKUP(D5,$J$5:$K$7,2,FALSE)', result: o.revenue };
+      rowObj.getCell(7).value = { formula: 'IF(F5>=150000,0.12,IF(F5>=80000,0.08,0.05))', result: o.commRate };
+      rowObj.getCell(8).value = { formula: 'F5*G5', result: o.commEarned };
+      styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(7), { numFmt: '0.0%', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(8), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
     } else {
-      setBlankGeneralCell(wsComm, `F${r}`);
-      setBlankGeneralCell(wsComm, `G${r}`);
-      setBlankGeneralCell(wsComm, `H${r}`);
+      rowObj.getCell(6).value = null;
+      rowObj.getCell(7).value = null;
+      rowObj.getCell(8).value = null;
+      styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(7), { numFmt: '0.0%', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(8), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
     }
   });
 
-  // Lookup Table (I1:J4)
-  setCell(wsComm, 'I1', { t: 's', v: 'Product' });
-  setCell(wsComm, 'J1', { t: 's', v: 'Unit Price' });
-  products.forEach((p, idx) => {
-    setCell(wsComm, `I${idx + 2}`, { t: 's', v: p.name });
-    setCell(wsComm, `J${idx + 2}`, { t: 'n', v: p.price });
-  });
+  // Region x Month Matrix (A24:E28)
+  wsComm.getRow(24).values = ['Region \\ Month', months[0], months[1], months[2], 'Region Total'];
+  styleHeaderRow(wsComm, 24, 5, 1);
 
-  // Rep x Month Summary Matrix (A11:E15)
-  setCell(wsComm, 'A11', { t: 's', v: 'Rep \\ Month' });
-  setCell(wsComm, 'B11', { t: 's', v: months[0] });
-  setCell(wsComm, 'C11', { t: 's', v: months[1] });
-  setCell(wsComm, 'D11', { t: 's', v: months[2] });
-  setCell(wsComm, 'E11', { t: 's', v: 'Rep Total' });
+  regions.forEach((reg, rIdx) => {
+    const r = 25 + rIdx;
+    const rowObj = wsComm.getRow(r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = reg;
+    styleDataCell(rowObj.getCell(1), { bold: true });
 
-  reps.forEach((rep, rIdx) => {
-    const r = 12 + rIdx;
-    setCell(wsComm, `A${r}`, { t: 's', v: rep });
     if (rIdx === 0) {
-      const b12Val = orders
-        .filter((o) => o.rep === rep && o.month === months[0])
-        .reduce((s, o) => s + o.revenue, 0);
-      const e12Val = orders
-        .filter((o) => o.rep === rep)
-        .reduce((s, o) => s + o.revenue, 0);
-      setCell(wsComm, 'B12', {
-        t: 'n',
-        f: 'SUMIFS($F$2:$F$9,$B$2:$B$9,$A12,$C$2:$C$9,B$11)',
-        v: b12Val,
-        z: 'General',
-      });
-      setCell(wsComm, 'E12', { t: 'n', f: 'SUM(B12:D12)', v: e12Val, z: 'General' });
-      setBlankGeneralCell(wsComm, 'C12');
-      setBlankGeneralCell(wsComm, 'D12');
+      const b25Val = orders.filter((o) => o.region === reg && o.month === months[0]).reduce((s, o) => s + o.revenue, 0);
+      const e25Val = orders.filter((o) => o.region === reg).reduce((s, o) => s + o.revenue, 0);
+      rowObj.getCell(2).value = {
+        formula: 'SUMIFS($F$5:$F$22,$B$5:$B$22,$A25,$C$5:$C$22,B$24)',
+        result: b25Val,
+      };
+      rowObj.getCell(3).value = null;
+      rowObj.getCell(4).value = null;
+      rowObj.getCell(5).value = { formula: 'SUM(B25:D25)', result: e25Val };
+
+      styleDataCell(rowObj.getCell(2), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(3), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, bold: true, align: 'right' });
     } else {
-      ['B', 'C', 'D', 'E'].forEach((col) => setBlankGeneralCell(wsComm, `${col}${r}`));
+      for (let c = 2; c <= 5; c++) {
+        rowObj.getCell(c).value = null;
+        styleDataCell(rowObj.getCell(c), { numFmt: '#,##0', fillArgb: INPUT_BLUE, bold: c === 5, align: 'right' });
+      }
     }
   });
 
-  finalizeSheetRange(wsComm, 9, 15);
-  wsComm['!cols'] = [
-    { wch: 13 }, { wch: 11 }, { wch: 11 }, { wch: 13 }, { wch: 10 },
-    { wch: 15 }, { wch: 16 }, { wch: 18 }, { wch: 13 }, { wch: 12 },
-  ];
-
-  // Tab 2: CashFlow
-  const wsCf = {};
-  setCell(wsCf, 'A1', { t: 's', v: 'Cash Flow Assumptions' });
-  setCell(wsCf, 'B1', { t: 's', v: 'Input Value' });
-  setCell(wsCf, 'A2', { t: 's', v: 'Opening Cash (Month 1)' });
-  setCell(wsCf, 'B2', { t: 'n', v: assumptions.openingCash });
-  setCell(wsCf, 'A3', { t: 's', v: 'Fixed Monthly Operating Outflow' });
-  setCell(wsCf, 'B3', { t: 'n', v: assumptions.fixedOutflow });
-  setCell(wsCf, 'A4', { t: 's', v: 'Inventory Purchase % of Revenue' });
-  setCell(wsCf, 'B4', { t: 'n', v: assumptions.inventoryPct, z: '0.0%' });
-
-  setCell(wsCf, 'A6', { t: 's', v: 'Cash Flow Line' });
-  setCell(wsCf, 'B6', { t: 's', v: 'Month 1' });
-  setCell(wsCf, 'C6', { t: 's', v: 'Month 2' });
-  setCell(wsCf, 'D6', { t: 's', v: 'Month 3' });
-  setCell(wsCf, 'E6', { t: 's', v: 'Q1 Total' });
-
-  const cfLabels = [
-    'Opening Balance',
-    'Cash In (Sales Revenue)',
-    'Cash Out — Inventory',
-    'Cash Out — Commissions & Fixed',
-    'Net Cash Flow',
-    'Closing Balance',
-  ];
-  cfLabels.forEach((lbl, idx) => setCell(wsCf, `A${7 + idx}`, { t: 's', v: lbl }));
-
-  // Worked example Column B (Month 1) + E7
-  const m1 = cfMonths[0];
-  setCell(wsCf, 'B7', { t: 'n', f: 'B2', v: m1.opening });
-  setCell(wsCf, 'B8', { t: 'n', f: 'SUMIFS(Commission!$F$2:$F$9,Commission!$C$2:$C$9,B$6)', v: m1.cashIn });
-  setCell(wsCf, 'B9', { t: 'n', f: 'B8*$B$4', v: m1.invOut });
-  setCell(wsCf, 'B10', { t: 'n', f: 'SUMIFS(Commission!$H$2:$H$9,Commission!$C$2:$C$9,B$6)+$B$3', v: m1.commAndFixed });
-  setCell(wsCf, 'B11', { t: 'n', f: 'B8-B9-B10', v: m1.netCf });
-  setCell(wsCf, 'B12', { t: 'n', f: 'B7+B11', v: m1.closing });
-  setCell(wsCf, 'E7', { t: 'n', f: 'B7', v: m1.opening });
-
-  for (let r = 7; r <= 12; r++) {
-    ['C', 'D', 'E'].forEach((c) => {
-      if (!wsCf[`${c}${r}`]) setBlankGeneralCell(wsCf, `${c}${r}`);
-    });
+  // Row 28 Month Totals (Light Green Bold)
+  const totRow = wsComm.getRow(28);
+  totRow.height = 21;
+  totRow.getCell(1).value = 'Month Total';
+  styleDataCell(totRow.getCell(1), { isTotal: true });
+  for (let c = 2; c <= 5; c++) {
+    totRow.getCell(c).value = null;
+    styleDataCell(totRow.getCell(c), { numFmt: '#,##0', align: 'right', isTotal: true });
   }
 
-  finalizeSheetRange(wsCf, 4, 12);
-  wsCf['!cols'] = [{ wch: 30 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }];
+  autoFitColumns(wsComm);
+  wsComm.getColumn(9).width = 4;
 
-  return [
-    { name: 'Commission', ws: wsComm },
-    { name: 'CashFlow', ws: wsCf },
+  // TAB 2: CashFlow
+  const wsCf = wb.addWorksheet('CashFlow', { views: [{ state: 'frozen', ySplit: 4 }] });
+  addTitleBanners(
+    wsCf,
+    'E',
+    `${task.title} — 3-Month Cash Flow Roll-Forward`,
+    'Jan (Col B) is pre-filled as a worked example. Roll Closing Balance to Opening Balance and link cross-tab SUMIFS.'
+  );
+
+  wsCf.getRow(4).values = ['Cash Flow Assumptions', 'Input Value'];
+  styleHeaderRow(wsCf, 4, 2, 1);
+
+  const cfInputs = [
+    { r: 5, label: 'Opening Cash Balance (Jan, KES)', val: assumptions.openingCash, fmt: '#,##0' },
+    { r: 6, label: 'Fixed Monthly OpEx (KES)', val: assumptions.fixedOpEx, fmt: '#,##0' },
+    { r: 7, label: 'Inventory Purchase % of Revenue', val: assumptions.inventoryPct, fmt: '0.0%' },
   ];
+  cfInputs.forEach((inp) => {
+    const rowObj = wsCf.getRow(inp.r);
+    rowObj.height = 19;
+    rowObj.getCell(1).value = inp.label;
+    rowObj.getCell(2).value = inp.val;
+    styleDataCell(rowObj.getCell(1), { bold: true });
+    styleDataCell(rowObj.getCell(2), { numFmt: inp.fmt, fillArgb: INPUT_BLUE, align: 'right' });
+  });
+
+  wsCf.getRow(9).values = ['Cash Flow Line (KES)', 'Jan', 'Feb', 'Mar', 'Q1 Total'];
+  styleHeaderRow(wsCf, 9, 5, 1);
+
+  const m1 = cfMonths[0];
+  const cfLines = [
+    { r: 10, label: 'Opening Balance', bFormula: 'B5', bVal: m1.opening, eFormula: 'B10', isTotal: false },
+    { r: 11, label: 'Cash In — Wholesale Revenue', bFormula: 'SUMIFS(Commission!$F$5:$F$22,Commission!$C$5:$C$22,B$9)', bVal: m1.cashIn, isTotal: false },
+    { r: 12, label: 'Cash Out — Inventory (55%)', bFormula: 'B11*$B$7', bVal: m1.invOut, isTotal: false },
+    { r: 13, label: 'Cash Out — Commissions & Fixed OpEx', bFormula: 'SUMIFS(Commission!$H$5:$H$22,Commission!$C$5:$C$22,B$9)+$B$6', bVal: m1.commAndFixed, isTotal: false },
+    { r: 14, label: 'Net Cash Flow', bFormula: 'B11-B12-B13', bVal: m1.netCf, isTotal: true },
+    { r: 15, label: 'Closing Balance', bFormula: 'B10+B14', bVal: m1.closing, isTotal: true },
+  ];
+
+  cfLines.forEach((line) => {
+    const rowObj = wsCf.getRow(line.r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = line.label;
+    rowObj.getCell(2).value = { formula: line.bFormula, result: line.bVal };
+    rowObj.getCell(3).value = null;
+    rowObj.getCell(4).value = null;
+    rowObj.getCell(5).value = line.eFormula ? { formula: line.eFormula, result: line.bVal } : null;
+
+    styleDataCell(rowObj.getCell(1), { bold: line.isTotal, isTotal: line.isTotal });
+    styleDataCell(rowObj.getCell(2), { numFmt: '#,##0', fillArgb: line.isTotal ? null : EXAMPLE_TINT, align: 'right', isTotal: line.isTotal });
+    styleDataCell(rowObj.getCell(3), { numFmt: '#,##0', fillArgb: line.isTotal ? null : INPUT_BLUE, align: 'right', isTotal: line.isTotal });
+    styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', fillArgb: line.isTotal ? null : INPUT_BLUE, align: 'right', isTotal: line.isTotal });
+    styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', fillArgb: line.isTotal ? null : (line.eFormula ? EXAMPLE_TINT : INPUT_BLUE), align: 'right', isTotal: line.isTotal });
+  });
+
+  autoFitColumns(wsCf);
 }
 
 // ---------------------------------------------------------------------------
-// 7. PRO MULTI-TAB: Solar Inventory & Budget vs. Actual Variance
+// 4. PRO 2: Solar Inventory & Budget vs. Actual Variance (18 Sales, Multi-Tab)
 // ---------------------------------------------------------------------------
-function buildSolarInventoryVarianceSheets(task) {
-  const { catalog, movements, categories, totals } = task.seed_data;
+function populateSolarInventoryVariance(wb, task) {
+  const { catalog, movements, categories, highUsageThreshold, totals } = task.seed_data;
 
-  // Tab 1: Inventory
-  const wsInv = {};
-  const invHeaders = ['SKU', 'Warehouse', 'Category', 'Qty Used', 'Unit Cost', 'Actual Cost', 'Stock Flag'];
-  invHeaders.forEach((h, idx) => setCell(wsInv, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h }));
+  // TAB 1: Inventory
+  const wsInv = wb.addWorksheet('Inventory', { views: [{ state: 'frozen', ySplit: 4 }] });
+  addTitleBanners(
+    wsInv,
+    'J',
+    `${task.title} — Warehouse Dispatches`,
+    '18 Kenyan Solar Dispatches (KES)  •  Use INDEX/MATCH to pull SKU Unit Cost from I5:J8 and flag HIGH USAGE.'
+  );
+
+  const invHeaders = ['SKU', 'Branch', 'Category', 'Qty Dispatched', 'Unit Cost (KES)', 'Actual Cost (KES)', 'Usage Alert'];
+  invHeaders.forEach((h, i) => {
+    wsInv.getRow(4).getCell(i + 1).value = h;
+  });
+  styleHeaderRow(wsInv, 4, 7, 1);
+
+  wsInv.getCell('I4').value = 'SKU';
+  wsInv.getCell('J4').value = 'Unit Cost (KES)';
+  styleHeaderRow(wsInv, 4, 2, 9);
+
+  catalog.forEach((c, idx) => {
+    const r = idx + 5;
+    wsInv.getCell(`I${r}`).value = c.sku;
+    wsInv.getCell(`J${r}`).value = c.unitCost;
+    styleDataCell(wsInv.getCell(`I${r}`), { fillArgb: EXAMPLE_TINT, align: 'center' });
+    styleDataCell(wsInv.getCell(`J${r}`), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+  });
 
   movements.forEach((m, idx) => {
-    const r = idx + 2;
-    setCell(wsInv, `A${r}`, { t: 's', v: m.sku });
-    setCell(wsInv, `B${r}`, { t: 's', v: m.warehouse });
-    setCell(wsInv, `C${r}`, { t: 's', v: m.category });
-    setCell(wsInv, `D${r}`, { t: 'n', v: m.qty });
+    const r = idx + 5;
+    const rowObj = wsInv.getRow(r);
+    rowObj.height = 19;
+    rowObj.getCell(1).value = m.sku;
+    rowObj.getCell(2).value = m.branch;
+    rowObj.getCell(3).value = m.category;
+    rowObj.getCell(4).value = m.qty;
+
+    styleDataCell(rowObj.getCell(1), { align: 'center' });
+    styleDataCell(rowObj.getCell(2), { align: 'center' });
+    styleDataCell(rowObj.getCell(3), { align: 'left' });
+    styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', align: 'right' });
 
     if (idx === 0) {
-      setCell(wsInv, `E${r}`, { t: 'n', f: 'INDEX($J$2:$J$5,MATCH(A2,$I$2:$I$5,0))', v: m.unitCost, z: 'General' });
-      setCell(wsInv, `F${r}`, { t: 'n', f: 'D2*E2', v: m.actualCost, z: 'General' });
-      setCell(wsInv, `G${r}`, { t: 's', f: 'IF(D2>=25,"HIGH USAGE","NORMAL")', v: m.stockFlag, z: 'General' });
+      rowObj.getCell(5).value = { formula: 'INDEX($J$5:$J$8,MATCH(A5,$I$5:$I$8,0))', result: m.unitCost };
+      rowObj.getCell(6).value = { formula: 'D5*E5', result: m.actualCost };
+      rowObj.getCell(7).value = { formula: `IF(D5>=${highUsageThreshold},"HIGH USAGE","NORMAL")`, result: m.stockFlag };
+      styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(7), { numFmt: 'General', fillArgb: EXAMPLE_TINT, align: 'center' });
     } else {
-      setBlankGeneralCell(wsInv, `E${r}`);
-      setBlankGeneralCell(wsInv, `F${r}`);
-      setBlankGeneralCell(wsInv, `G${r}`);
+      rowObj.getCell(5).value = null;
+      rowObj.getCell(6).value = null;
+      rowObj.getCell(7).value = null;
+      styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(7), { numFmt: 'General', fillArgb: INPUT_BLUE, align: 'center' });
     }
   });
 
-  // SKU Catalog (I1:J5)
-  setCell(wsInv, 'I1', { t: 's', v: 'SKU' });
-  setCell(wsInv, 'J1', { t: 's', v: 'Unit Cost' });
-  catalog.forEach((c, idx) => {
-    setCell(wsInv, `I${idx + 2}`, { t: 's', v: c.sku });
-    setCell(wsInv, `J${idx + 2}`, { t: 'n', v: c.unitCost });
-  });
+  autoFitColumns(wsInv);
+  wsInv.getColumn(8).width = 4;
 
-  finalizeSheetRange(wsInv, 9, 9);
-  wsInv['!cols'] = [
-    { wch: 11 }, { wch: 13 }, { wch: 13 }, { wch: 11 }, { wch: 12 },
-    { wch: 14 }, { wch: 15 }, { wch: 4 }, { wch: 11 }, { wch: 12 },
-  ];
+  // TAB 2: BudgetVariance
+  const wsBv = wb.addWorksheet('BudgetVariance', { views: [{ state: 'frozen', ySplit: 4 }] });
+  addTitleBanners(
+    wsBv,
+    'F',
+    `${task.title} — Budget vs. Actual Variance`,
+    'Row 5 (Panels) is pre-filled as a worked example. Pull Actual Spend from Inventory with SUMIFS and compute IFERROR %.'
+  );
 
-  // Tab 2: BudgetVariance
-  const wsBv = {};
-  const bvHeaders = ['Category', 'Budget Amount', 'Actual Spend', 'Variance', 'Variance %', 'Budget Status'];
-  bvHeaders.forEach((h, idx) => setCell(wsBv, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h }));
+  wsBv.getRow(4).values = ['Category', 'Budget (KES)', 'Actual Spend (KES)', 'Variance (KES)', 'Variance %', 'Budget Status'];
+  styleHeaderRow(wsBv, 4, 6, 1);
 
   categories.forEach((cat, idx) => {
-    const r = idx + 2;
-    setCell(wsBv, `A${r}`, { t: 's', v: cat.category });
-    setCell(wsBv, `B${r}`, { t: 'n', v: cat.budget });
+    const r = idx + 5;
+    const rowObj = wsBv.getRow(r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = cat.category;
+    rowObj.getCell(2).value = cat.budget;
+
+    styleDataCell(rowObj.getCell(1), { bold: true });
+    styleDataCell(rowObj.getCell(2), { numFmt: '#,##0', align: 'right' });
+
     if (idx === 0) {
-      setCell(wsBv, `C${r}`, { t: 'n', f: 'SUMIFS(Inventory!$F$2:$F$9,Inventory!$C$2:$C$9,A2)', v: cat.actualSpend, z: 'General' });
-      setCell(wsBv, `D${r}`, { t: 'n', f: 'B2-C2', v: cat.variance, z: 'General' });
-      setCell(wsBv, `E${r}`, { t: 'n', f: 'IFERROR(D2/B2,0)', v: cat.variancePct, z: '0.0%' });
-      setCell(wsBv, `F${r}`, { t: 's', f: 'IF(D2>=0,"FAVORABLE","OVER BUDGET")', v: cat.status, z: 'General' });
+      rowObj.getCell(3).value = { formula: 'SUMIFS(Inventory!$F$5:$F$22,Inventory!$C$5:$C$22,A5)', result: cat.actualSpend };
+      rowObj.getCell(4).value = { formula: 'B5-C5', result: cat.variance };
+      rowObj.getCell(5).value = { formula: 'IFERROR(D5/B5,0)', result: cat.variancePct };
+      rowObj.getCell(6).value = { formula: 'IF(D5>=0,"FAVORABLE","OVER BUDGET")', result: cat.status };
+      styleDataCell(rowObj.getCell(3), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(5), { numFmt: '0.0%', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(6), { numFmt: 'General', fillArgb: EXAMPLE_TINT, align: 'center' });
     } else {
-      setBlankGeneralCell(wsBv, `C${r}`);
-      setBlankGeneralCell(wsBv, `D${r}`);
-      setBlankGeneralCell(wsBv, `E${r}`);
-      setBlankGeneralCell(wsBv, `F${r}`);
+      rowObj.getCell(3).value = null;
+      rowObj.getCell(4).value = null;
+      rowObj.getCell(5).value = null;
+      rowObj.getCell(6).value = null;
+      styleDataCell(rowObj.getCell(3), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(4), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(5), { numFmt: '0.0%', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(6), { numFmt: 'General', fillArgb: INPUT_BLUE, align: 'center' });
     }
   });
 
-  setCell(wsBv, 'A6', { t: 's', v: 'Total' });
-  setCell(wsBv, 'B6', { t: 'n', f: 'SUM(B2:B5)', v: totals.totalBudget });
-  ['C6', 'D6', 'E6', 'F6'].forEach((ref) => setBlankGeneralCell(wsBv, ref));
+  // Row 9 Total Row (Light Green Bold)
+  const totRow = wsBv.getRow(9);
+  totRow.height = 22;
+  totRow.getCell(1).value = 'Total';
+  totRow.getCell(2).value = { formula: 'SUM(B5:B8)', result: totals.totalBudget };
+  totRow.getCell(3).value = null;
+  totRow.getCell(4).value = null;
+  totRow.getCell(5).value = null;
+  totRow.getCell(6).value = null;
 
-  finalizeSheetRange(wsBv, 5, 6);
-  wsBv['!cols'] = [{ wch: 15 }, { wch: 16 }, { wch: 15 }, { wch: 14 }, { wch: 13 }, { wch: 16 }];
+  styleDataCell(totRow.getCell(1), { isTotal: true });
+  styleDataCell(totRow.getCell(2), { numFmt: '#,##0', align: 'right', isTotal: true });
+  styleDataCell(totRow.getCell(3), { numFmt: '#,##0', align: 'right', isTotal: true });
+  styleDataCell(totRow.getCell(4), { numFmt: '#,##0', align: 'right', isTotal: true });
+  styleDataCell(totRow.getCell(5), { numFmt: '0.0%', align: 'right', isTotal: true });
+  styleDataCell(totRow.getCell(6), { numFmt: 'General', align: 'center', isTotal: true });
 
-  return [
-    { name: 'Inventory', ws: wsInv },
-    { name: 'BudgetVariance', ws: wsBv },
-  ];
+  autoFitColumns(wsBv);
 }
 
 // ---------------------------------------------------------------------------
-// 8. PRO MULTI-TAB: Fleet Analytics & Bank Loan Model
+// 5. PRO 3: 40-Trip Fleet Analytics & Bank Loan Model (40 Trips, Multi-Tab)
 // ---------------------------------------------------------------------------
-function buildFleetAnalyticsLoanSheets(task) {
-  const { regionRates, vehicles, loanAssumptions, schedule } = task.seed_data;
+function populateFleetAnalyticsLoan(wb, task) {
+  const { corridors, trips, loanAssumptions, loanSchedule, pnlMonths } = task.seed_data;
 
-  // Tab 1: FleetKPI
-  const wsFleet = {};
-  const fleetHeaders = ['Vehicle ID', 'Region', 'Trips', 'On-Time %', 'Region Rate', 'Fleet Output', 'Bonus Eligible', 'Output Rank'];
-  fleetHeaders.forEach((h, idx) => setCell(wsFleet, XLSX.utils.encode_cell({ c: idx, r: 0 }), { t: 's', v: h }));
+  // TAB 1: FleetTrips (40 trips)
+  const wsFleet = wb.addWorksheet('FleetTrips', { views: [{ state: 'frozen', ySplit: 4 }] });
+  addTitleBanners(
+    wsFleet,
+    'K',
+    `${task.title} — 40-Trip Highway Analytics`,
+    '40 Pre-Loaded Kenyan Highway Trips (KES)  •  Fill E6:H44 via INDEX/MATCH, IF+AND, RANK and build KPIs in K10:K13.'
+  );
 
-  vehicles.forEach((v, idx) => {
-    const r = idx + 2;
-    setCell(wsFleet, `A${r}`, { t: 's', v: v.id });
-    setCell(wsFleet, `B${r}`, { t: 's', v: v.region });
-    setCell(wsFleet, `C${r}`, { t: 'n', v: v.trips });
-    setCell(wsFleet, `D${r}`, { t: 'n', v: v.onTime, z: '0.0%' });
+  const fleetHeaders = ['Trip ID', 'Corridor', 'Distance (km)', 'On-Time %', 'Rate/Km (KES)', 'Trip Revenue (KES)', 'Bonus Status', 'Revenue Rank'];
+  fleetHeaders.forEach((h, i) => {
+    wsFleet.getRow(4).getCell(i + 1).value = h;
+  });
+  styleHeaderRow(wsFleet, 4, 8, 1);
+
+  // Corridor Rate Lookup (J4:K7)
+  wsFleet.getCell('J4').value = 'Corridor';
+  wsFleet.getCell('K4').value = 'Rate/Km (KES)';
+  styleHeaderRow(wsFleet, 4, 2, 10);
+
+  corridors.forEach((c, idx) => {
+    const r = idx + 5;
+    wsFleet.getCell(`J${r}`).value = c.name;
+    wsFleet.getCell(`K${r}`).value = c.ratePerKm;
+    styleDataCell(wsFleet.getCell(`J${r}`), { fillArgb: EXAMPLE_TINT });
+    styleDataCell(wsFleet.getCell(`K${r}`), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+  });
+
+  // KPI Summary Block (J9:K13)
+  wsFleet.getCell('J9').value = 'Fleet KPI Summary';
+  wsFleet.getCell('K9').value = 'Formula Output';
+  styleHeaderRow(wsFleet, 9, 2, 10);
+
+  const fleetKpis = [
+    { r: 10, label: 'Mombasa Bonus Trips (COUNTIFS)', isTotal: false },
+    { r: 11, label: 'Mombasa Avg Revenue (AVERAGEIF)', isTotal: false },
+    { r: 12, label: 'Total 40-Trip Revenue (SUM)', isTotal: true },
+    { r: 13, label: 'Total Bonus Trips (COUNTIF)', isTotal: false },
+  ];
+  fleetKpis.forEach((k) => {
+    wsFleet.getCell(`J${k.r}`).value = k.label;
+    wsFleet.getCell(`K${k.r}`).value = null;
+    styleDataCell(wsFleet.getCell(`J${k.r}`), { bold: true, isTotal: k.isTotal });
+    styleDataCell(wsFleet.getCell(`K${k.r}`), { numFmt: '#,##0', fillArgb: k.isTotal ? null : INPUT_BLUE, align: 'right', isTotal: k.isTotal });
+  });
+
+  // 40 Trips (Rows 5..44)
+  trips.forEach((t, idx) => {
+    const r = idx + 5;
+    const rowObj = wsFleet.getRow(r);
+    rowObj.height = 18;
+    rowObj.getCell(1).value = t.tripId;
+    rowObj.getCell(2).value = t.corridor;
+    rowObj.getCell(3).value = t.distanceKm;
+    rowObj.getCell(4).value = t.onTimePct;
+
+    styleDataCell(rowObj.getCell(1), { align: 'center' });
+    styleDataCell(rowObj.getCell(2), { align: 'left' });
+    styleDataCell(rowObj.getCell(3), { numFmt: '#,##0', align: 'right' });
+    styleDataCell(rowObj.getCell(4), { numFmt: '0.0%', align: 'right' });
 
     if (idx === 0) {
-      setCell(wsFleet, `E${r}`, { t: 'n', f: 'INDEX($K$2:$K$3,MATCH(B2,$J$2:$J$3,0))', v: v.rate, z: 'General' });
-      setCell(wsFleet, `F${r}`, { t: 'n', f: 'C2*E2', v: v.output, z: 'General' });
-      setCell(wsFleet, `G${r}`, { t: 's', f: 'IF(AND(C2>=90,D2>=0.92),"ELIGIBLE","STANDARD")', v: v.eligible, z: 'General' });
-      setCell(wsFleet, `H${r}`, { t: 'n', f: 'RANK(F2,$F$2:$F$7)', v: v.rank, z: 'General' });
+      rowObj.getCell(5).value = { formula: 'INDEX($K$5:$K$7,MATCH(B5,$J$5:$J$7,0))', result: t.ratePerKm };
+      rowObj.getCell(6).value = { formula: 'C5*E5', result: t.revenue };
+      rowObj.getCell(7).value = { formula: 'IF(AND(C5>=300,D5>=0.92),"BONUS","STANDARD")', result: t.bonusStatus };
+      rowObj.getCell(8).value = { formula: 'RANK(F5,$F$5:$F$44)', result: t.rank };
+      styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      styleDataCell(rowObj.getCell(7), { numFmt: 'General', fillArgb: EXAMPLE_TINT, align: 'center' });
+      styleDataCell(rowObj.getCell(8), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'center' });
     } else {
-      setBlankGeneralCell(wsFleet, `E${r}`);
-      setBlankGeneralCell(wsFleet, `F${r}`);
-      setBlankGeneralCell(wsFleet, `G${r}`);
-      setBlankGeneralCell(wsFleet, `H${r}`);
+      rowObj.getCell(5).value = null;
+      rowObj.getCell(6).value = null;
+      rowObj.getCell(7).value = null;
+      rowObj.getCell(8).value = null;
+      styleDataCell(rowObj.getCell(5), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(6), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      styleDataCell(rowObj.getCell(7), { numFmt: 'General', fillArgb: INPUT_BLUE, align: 'center' });
+      styleDataCell(rowObj.getCell(8), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'center' });
     }
   });
 
-  // Region Rate Lookup (J1:K3)
-  setCell(wsFleet, 'J1', { t: 's', v: 'Region' });
-  setCell(wsFleet, 'K1', { t: 's', v: 'Rate / Trip' });
-  regionRates.forEach((rr, idx) => {
-    setCell(wsFleet, `J${idx + 2}`, { t: 's', v: rr.region });
-    setCell(wsFleet, `K${idx + 2}`, { t: 'n', v: rr.rate });
+  autoFitColumns(wsFleet);
+  wsFleet.getColumn(9).width = 4;
+
+  // TAB 2: LoanAndPnL
+  const wsLoan = wb.addWorksheet('LoanAndPnL', { views: [{ state: 'frozen', ySplit: 4 }] });
+  addTitleBanners(
+    wsLoan,
+    'F',
+    `${task.title} — Bank Loan & Linked 4-Month P&L`,
+    'Complete the 4-Month Truck Loan Schedule (PMT, IPMT, PPMT) and link Interest & Fleet Revenue into the 4-Month P&L.'
+  );
+
+  // Assumptions A4:B8
+  wsLoan.getRow(4).values = ['Loan & P&L Assumptions', 'Input Value'];
+  styleHeaderRow(wsLoan, 4, 2, 1);
+
+  const loanInputs = [
+    { r: 5, label: 'Fleet Truck Loan Principal (KES)', val: loanAssumptions.principal, fmt: '#,##0' },
+    { r: 6, label: 'Annual Bank Interest Rate', val: loanAssumptions.annualRate, fmt: '0.0%' },
+    { r: 7, label: 'Loan Term (Months)', val: loanAssumptions.termMonths, fmt: '#,##0' },
+    { r: 8, label: 'Monthly Revenue Growth %', val: loanAssumptions.monthlyGrowth, fmt: '0.0%' },
+  ];
+  loanInputs.forEach((inp) => {
+    const rowObj = wsLoan.getRow(inp.r);
+    rowObj.height = 19;
+    rowObj.getCell(1).value = inp.label;
+    rowObj.getCell(2).value = inp.val;
+    styleDataCell(rowObj.getCell(1), { bold: true });
+    styleDataCell(rowObj.getCell(2), { numFmt: inp.fmt, fillArgb: INPUT_BLUE, align: 'right' });
   });
 
-  setCell(wsFleet, 'A9', { t: 's', v: 'North Eligible Vehicles' });
-  setCell(wsFleet, 'A10', { t: 's', v: 'North Average Output' });
-  setCell(wsFleet, 'A11', { t: 's', v: 'Total Fleet Output' });
-  ['B9', 'B10', 'B11'].forEach((ref) => setBlankGeneralCell(wsFleet, ref));
+  // 4-Month Bank Loan Schedule (A10:F14)
+  wsLoan.getRow(10).values = ['Month', 'Opening Balance', 'Monthly Payment (PMT)', 'Interest (IPMT)', 'Principal (PPMT)', 'Closing Balance'];
+  styleHeaderRow(wsLoan, 10, 6, 1);
 
-  setCell(wsFleet, 'C9', { t: 's', v: '<- Use COUNTIFS' });
-  setCell(wsFleet, 'C10', { t: 's', v: '<- Use AVERAGEIF' });
-  setCell(wsFleet, 'C11', { t: 's', v: '<- Use SUM(F2:F7)' });
+  loanSchedule.forEach((row, idx) => {
+    const r = idx + 11;
+    const rowObj = wsLoan.getRow(r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = row.month;
+    styleDataCell(rowObj.getCell(1), { numFmt: '#,##0', align: 'center', bold: true });
 
-  finalizeSheetRange(wsFleet, 10, 11);
-  wsFleet['!cols'] = [
-    { wch: 22 }, { wch: 12 }, { wch: 18 }, { wch: 11 }, { wch: 13 },
-    { wch: 14 }, { wch: 16 }, { wch: 13 }, { wch: 4 }, { wch: 11 }, { wch: 12 },
-  ];
-
-  // Tab 2: LoanModel
-  const wsLoan = {};
-  setCell(wsLoan, 'A1', { t: 's', v: 'Bank Loan Assumptions' });
-  setCell(wsLoan, 'B1', { t: 's', v: 'Input Value' });
-  setCell(wsLoan, 'A2', { t: 's', v: 'Loan Principal' });
-  setCell(wsLoan, 'B2', { t: 'n', v: loanAssumptions.principal });
-  setCell(wsLoan, 'A3', { t: 's', v: 'Annual Interest Rate' });
-  setCell(wsLoan, 'B3', { t: 'n', v: loanAssumptions.annualRate, z: '0.0%' });
-  setCell(wsLoan, 'A4', { t: 's', v: 'Term (Months)' });
-  setCell(wsLoan, 'B4', { t: 'n', v: loanAssumptions.termMonths });
-
-  const loanHeaders = ['Month', 'Opening Balance', 'Monthly Payment', 'Interest Paid', 'Principal Paid', 'Closing Balance'];
-  loanHeaders.forEach((h, idx) => setCell(wsLoan, XLSX.utils.encode_cell({ c: idx, r: 5 }), { t: 's', v: h }));
-
-  schedule.forEach((row, idx) => {
-    const r = idx + 7;
-    setCell(wsLoan, `A${r}`, { t: 'n', v: row.month });
     if (idx === 0) {
-      setCell(wsLoan, `B${r}`, { t: 'n', f: 'B2', v: row.opening });
-      setCell(wsLoan, `C${r}`, { t: 'n', f: '-PMT($B$3/12,$B$4,$B$2)', v: row.payment });
-      setCell(wsLoan, `D${r}`, { t: 'n', f: '-IPMT($B$3/12,A7,$B$4,$B$2)', v: row.interest });
-      setCell(wsLoan, `E${r}`, { t: 'n', f: '-PPMT($B$3/12,A7,$B$4,$B$2)', v: row.principalPaid });
-      setCell(wsLoan, `F${r}`, { t: 'n', f: 'B7-E7', v: row.closing });
+      rowObj.getCell(2).value = { formula: 'B5', result: row.opening };
+      rowObj.getCell(3).value = { formula: '-PMT($B$6/12,$B$7,$B$5)', result: row.payment };
+      rowObj.getCell(4).value = { formula: '-IPMT($B$6/12,A11,$B$7,$B$5)', result: row.interest };
+      rowObj.getCell(5).value = { formula: '-PPMT($B$6/12,A11,$B$7,$B$5)', result: row.principalPaid };
+      rowObj.getCell(6).value = { formula: 'B11-E11', result: row.closing };
+      for (let c = 2; c <= 6; c++) {
+        styleDataCell(rowObj.getCell(c), { numFmt: '#,##0', fillArgb: EXAMPLE_TINT, align: 'right' });
+      }
     } else {
-      ['B', 'C', 'D', 'E', 'F'].forEach((c) => setBlankGeneralCell(wsLoan, `${c}${r}`));
+      for (let c = 2; c <= 6; c++) {
+        rowObj.getCell(c).value = null;
+        styleDataCell(rowObj.getCell(c), { numFmt: '#,##0', fillArgb: INPUT_BLUE, align: 'right' });
+      }
     }
   });
 
-  finalizeSheetRange(wsLoan, 5, 12);
-  wsLoan['!cols'] = [{ wch: 22 }, { wch: 17 }, { wch: 17 }, { wch: 16 }, { wch: 16 }, { wch: 17 }];
+  // Linked 4-Month P&L (A16:F22)
+  wsLoan.getRow(16).values = ['Linked 4-Month Fleet P&L (KES)', 'Month 1', 'Month 2', 'Month 3', 'Month 4', '4-Month Total'];
+  styleHeaderRow(wsLoan, 16, 6, 1);
 
-  return [
-    { name: 'FleetKPI', ws: wsFleet },
-    { name: 'LoanModel', ws: wsLoan },
+  const m1Pnl = pnlMonths[0];
+  const pnlLines = [
+    { r: 17, label: 'Fleet Revenue', bFormula: 'FleetTrips!$K$12', bVal: m1Pnl.rev, fmt: '#,##0', isTotal: false },
+    { r: 18, label: 'Fuel & Direct Costs (45%)', bFormula: 'B17*0.45', bVal: m1Pnl.directCost, fmt: '#,##0', isTotal: false },
+    { r: 19, label: 'Gross Profit', bFormula: 'B17-B18', bVal: m1Pnl.grossProfit, fmt: '#,##0', isTotal: true },
+    { r: 20, label: 'Loan Interest Expense (from IPMT)', bFormula: 'D11', bVal: m1Pnl.loanInterest, fmt: '#,##0', isTotal: false },
+    { r: 21, label: 'Net Operating Profit', bFormula: 'B19-B20', bVal: m1Pnl.netProfit, fmt: '#,##0', isTotal: true },
+    { r: 22, label: 'Net Margin %', bFormula: 'IFERROR(B21/B17,0)', bVal: m1Pnl.netMargin, fmt: '0.0%', isTotal: true },
   ];
+
+  pnlLines.forEach((line) => {
+    const rowObj = wsLoan.getRow(line.r);
+    rowObj.height = 20;
+    rowObj.getCell(1).value = line.label;
+    rowObj.getCell(2).value = { formula: line.bFormula, result: line.bVal };
+    styleDataCell(rowObj.getCell(1), { bold: line.isTotal, isTotal: line.isTotal });
+    styleDataCell(rowObj.getCell(2), { numFmt: line.fmt, fillArgb: line.isTotal ? null : EXAMPLE_TINT, align: 'right', isTotal: line.isTotal });
+    for (let c = 3; c <= 6; c++) {
+      rowObj.getCell(c).value = null;
+      styleDataCell(rowObj.getCell(c), { numFmt: line.fmt, fillArgb: line.isTotal ? null : INPUT_BLUE, align: 'right', isTotal: line.isTotal });
+    }
+  });
+
+  autoFitColumns(wsLoan);
 }
 
 // ---------------------------------------------------------------------------
-// Synced Instructions Sheet
+// PLAN & CHECKLIST TAB (Steps 1–6 with Yes/No Dropdown + Live COUNTIF Progress %)
 // ---------------------------------------------------------------------------
-function buildInstructionsSheet(task) {
+function populatePlanAndChecklist(wb, task) {
   const guide = getTaskGuide(task);
-  const sheetList = task.grading_spec.sheetNames || [task.grading_spec.sheetName];
+  const ws = wb.addWorksheet('Plan & Checklist');
 
-  const rows = [
-    ['SheetTrack — Starter Workbook Instructions (Excel & WPS Compatible)', ''],
-    ['Task Title', task.title],
-    ['Difficulty Tier', task.tier],
-    ['Working Tabs', sheetList.join(', ')],
-    ['Required Functions', task.required_functions.join(', ')],
-    ['', ''],
-    ['Step-by-Step Guide:', ''],
-    ...guide.steps.map((s) => [
-      `Step ${s.step} [${s.tab} ${s.targetRange}]`,
-      `${s.title}: ${s.instruction}`,
-    ]),
-    ['', ''],
-    ['Grading Rules (80%+ Required):', ''],
-    ['1.', 'Every target cell must contain a LIVE Excel formula — hardcoded values fail.'],
-    ['2.', 'Zero Excel formula errors (#REF!, #NAME?, #VALUE!, #DIV/0!, #N/A) anywhere on any tab.'],
-    ['3.', 'Press Ctrl+S in Excel or WPS Spreadsheets before uploading so cached values recalculate.'],
-    ['', ''],
-    ['Target Sheet & Cell', 'Metric Description'],
-  ];
+  addTitleBanners(
+    ws,
+    'E',
+    `Plan & Checklist — ${task.title}`,
+    'Mark each step "Yes" as you finish it. Your live completion % updates automatically via COUNTIF.'
+  );
 
-  for (const spec of task.grading_spec.expectedCells) {
-    const ref = spec.sheet ? `${spec.sheet}!${spec.cell}` : spec.cell;
-    rows.push([ref, spec.label]);
-  }
+  ws.getRow(4).values = ['Step #', 'Tab', 'Click-by-Click Task Step', 'Target Range', 'Completed?'];
+  styleHeaderRow(ws, 4, 5, 1);
 
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{ wch: 30 }, { wch: 76 }];
-  return ws;
+  const steps = guide.steps || [];
+  steps.forEach((s, idx) => {
+    const r = idx + 5;
+    const rowObj = ws.getRow(r);
+    rowObj.height = 26;
+    rowObj.getCell(1).value = s.step;
+    rowObj.getCell(2).value = s.tab;
+    rowObj.getCell(3).value = `${s.title} — ${s.instruction}`;
+    rowObj.getCell(4).value = s.targetRange;
+    rowObj.getCell(5).value = 'No';
+
+    styleDataCell(rowObj.getCell(1), { align: 'center', bold: true });
+    styleDataCell(rowObj.getCell(2), { align: 'center' });
+    styleDataCell(rowObj.getCell(3), { align: 'left' });
+    rowObj.getCell(3).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    styleDataCell(rowObj.getCell(4), { align: 'center' });
+    styleDataCell(rowObj.getCell(5), { numFmt: 'General', fillArgb: INPUT_BLUE, align: 'center', bold: true });
+
+    // Yes/No Excel & WPS Dropdown Data Validation
+    rowObj.getCell(5).dataValidation = {
+      type: 'list',
+      allowBlank: false,
+      formulae: ['"Yes,No"'],
+      showErrorMessage: true,
+      errorTitle: 'Invalid Selection',
+      error: 'Please choose Yes or No from the dropdown.',
+    };
+  });
+
+  const lastStepRow = Math.max(5, 4 + steps.length);
+  const summaryStart = lastStepRow + 2;
+
+  ws.getRow(summaryStart).values = ['Checklist Progress Tracker', 'Live Value'];
+  styleHeaderRow(ws, summaryStart, 2, 1);
+
+  const rDone = summaryStart + 1;
+  const rPct = summaryStart + 2;
+
+  ws.getRow(rDone).height = 21;
+  ws.getCell(`A${rDone}`).value = 'Steps Completed';
+  ws.getCell(`B${rDone}`).value = { formula: `COUNTIF(E5:E${lastStepRow},"Yes")`, result: 0 };
+  styleDataCell(ws.getCell(`A${rDone}`), { bold: true });
+  styleDataCell(ws.getCell(`B${rDone}`), { numFmt: '#,##0', align: 'right', bold: true });
+
+  ws.getRow(rPct).height = 22;
+  ws.getCell(`A${rPct}`).value = 'Completion Progress %';
+  ws.getCell(`B${rPct}`).value = {
+    formula: `COUNTIF(E5:E${lastStepRow},"Yes")/COUNTA(C5:C${lastStepRow})`,
+    result: 0,
+  };
+  styleDataCell(ws.getCell(`A${rPct}`), { isTotal: true });
+  styleDataCell(ws.getCell(`B${rPct}`), { numFmt: '0.0%', align: 'right', isTotal: true });
+
+  ws.getColumn(1).width = 10;
+  ws.getColumn(2).width = 18;
+  ws.getColumn(3).width = 68;
+  ws.getColumn(4).width = 22;
+  ws.getColumn(5).width = 14;
 }
 
+// ---------------------------------------------------------------------------
+// Public Builders & Browser Download
+// ---------------------------------------------------------------------------
 export function buildStarterWorkbook(task) {
-  const wb = XLSX.utils.book_new();
-  let sheets;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'SheetTrack';
+  wb.created = new Date();
 
   switch (task.template_id) {
-    case 'mini-shop-profit':
-      sheets = buildMiniShopSheet(task);
+    case 'nairobi-mini-shop':
+      populateNairobiMiniShop(wb, task);
       break;
-    case 'delivery-rider-kpi':
-      sheets = buildDeliveryRiderSheet(task);
-      break;
-    case 'student-gradebook':
-      sheets = buildStudentGradebookSheet(task);
-      break;
-    case 'pnl-3month-forecast':
-      sheets = buildPnLForecastSheet(task);
-      break;
-    case 'multi-branch-matrix':
-      sheets = buildMultiBranchMatrixSheet(task);
+    case 'nairobi-delivery-riders':
+      populateNairobiDeliveryRiders(wb, task);
       break;
     case 'wholesale-commission-cashflow':
-      sheets = buildWholesaleCommissionCashFlowSheets(task);
+      populateWholesaleCommissionCashFlow(wb, task);
       break;
     case 'solar-inventory-variance':
-      sheets = buildSolarInventoryVarianceSheets(task);
+      populateSolarInventoryVariance(wb, task);
       break;
     case 'fleet-analytics-loan':
-      sheets = buildFleetAnalyticsLoanSheets(task);
+      populateFleetAnalyticsLoan(wb, task);
       break;
     default:
-      sheets = buildMiniShopSheet(task);
+      populateNairobiMiniShop(wb, task);
   }
 
-  for (const s of sheets) {
-    XLSX.utils.book_append_sheet(wb, s.ws, s.name);
-  }
-
-  const instructionsSheet = buildInstructionsSheet(task);
-  XLSX.utils.book_append_sheet(wb, instructionsSheet, 'Instructions');
+  populatePlanAndChecklist(wb, task);
   return wb;
 }
 
-export function downloadStarterWorkbook(task) {
+export async function buildStarterWorkbookBuffer(task) {
   const wb = buildStarterWorkbook(task);
+  const buffer = await wb.xlsx.writeBuffer();
+  return buffer;
+}
+
+export async function downloadStarterWorkbook(task) {
+  const buffer = await buildStarterWorkbookBuffer(task);
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
   const safeSlug = task.title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
-  XLSX.writeFile(wb, `SheetTrack_${safeSlug}.xlsx`);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `SheetTrack_${safeSlug}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
