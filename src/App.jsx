@@ -8,6 +8,7 @@ import MyTasksTab from './components/MyTasksTab';
 import AutoGraderTab from './components/AutoGraderTab';
 import ProgressTab from './components/ProgressTab';
 import ProfileTab from './components/ProfileTab';
+import CommunityChatTab from './components/CommunityChatTab';
 import GuideModal from './components/GuideModal';
 import {
   getActiveSessionProfile,
@@ -18,6 +19,7 @@ import {
   startUserTask,
   cancelUserTask,
   updateUserProfile,
+  deleteOwnAccount,
   fetchUserSubmissions,
   recordGradedSubmission,
   fetchLeaderboard,
@@ -40,6 +42,7 @@ const TAB_NAMES = {
   'my-tasks': 'My Tasks',
   'auto-grader': 'Auto-Grader',
   progress: 'Leaderboard',
+  chat: 'Community Chat',
   profile: 'Profile',
 };
 
@@ -101,6 +104,7 @@ export default function App() {
   const [theme, setTheme] = useState(getInitialTheme);
   const [profile, setProfile] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState('signin');
 
   // Navigation & in-app Back history stack
   const [activeTab, setActiveTab] = useState('tasks');
@@ -246,12 +250,14 @@ export default function App() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event) => {
-      if (event === 'SIGNED_OUT') {
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthModalMode('recovery');
+        setShowAuthModal(true);
+      } else if (event === 'SIGNED_OUT') {
         initGuestDashboard();
       } else if (event === 'SIGNED_IN') {
         const p = await getActiveSessionProfile();
         if (p) {
-          setShowAuthModal(false);
           setProfile(p);
           loadWorkspaceData(p);
         }
@@ -307,6 +313,15 @@ export default function App() {
     setNavHistory([]);
     setActiveTab('tasks');
     showToast('Signed out — browsing in Guest Mode.');
+  }
+
+  async function handleDeleteAccount() {
+    if (isGuest || !profile) return;
+    await deleteOwnAccount(profile.id);
+    initGuestDashboard();
+    setNavHistory([]);
+    setActiveTab('tasks');
+    showToast('Your account has been permanently deleted.');
   }
 
   async function handleStartTask(task) {
@@ -571,7 +586,10 @@ export default function App() {
         isGuest={isGuest}
         theme={theme}
         onToggleTheme={toggleTheme}
-        onOpenAuth={() => setShowAuthModal(true)}
+        onOpenAuth={() => {
+          setAuthModalMode('signin');
+          setShowAuthModal(true);
+        }}
         onSignOut={handleSignOut}
       />
 
@@ -587,7 +605,10 @@ export default function App() {
               </span>
             </div>
             <button
-              onClick={() => setShowAuthModal(true)}
+              onClick={() => {
+                setAuthModalMode('signin');
+                setShowAuthModal(true);
+              }}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
             >
               <LogIn className="w-3.5 h-3.5" />
@@ -679,6 +700,20 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'chat' && (
+          <CommunityChatTab
+            profile={profile}
+            isGuest={isGuest}
+            onOpenAuth={() => {
+              setAuthModalMode('signin');
+              setShowAuthModal(true);
+            }}
+            onNotify={showToast}
+            onBack={handleGoBack}
+            backLabel={backLabel}
+          />
+        )}
+
         {activeTab === 'profile' && (
           <ProfileTab
             profile={profile}
@@ -688,7 +723,11 @@ export default function App() {
             submissions={submissions}
             leaderboard={leaderboard}
             onUpdateProfile={handleUpdateProfile}
-            onOpenAuth={() => setShowAuthModal(true)}
+            onDeleteAccount={handleDeleteAccount}
+            onOpenAuth={() => {
+              setAuthModalMode('signin');
+              setShowAuthModal(true);
+            }}
             onBrowseTasks={() => navigateTo('tasks')}
             onBack={handleGoBack}
             backLabel={backLabel}
@@ -700,8 +739,17 @@ export default function App() {
 
       {showAuthModal && (
         <AuthGate
+          initialMode={authModalMode}
           onAuthenticated={handleAuthenticated}
-          onClose={() => setShowAuthModal(false)}
+          onPasswordUpdated={() => {
+            setShowAuthModal(false);
+            setAuthModalMode('signin');
+          }}
+          onNotify={showToast}
+          onClose={() => {
+            setShowAuthModal(false);
+            setAuthModalMode('signin');
+          }}
         />
       )}
 

@@ -7,8 +7,11 @@ const STORAGE_KEYS = {
   TASKS: 'sheettrack_demo_tasks_v1',
   USER_TASKS: 'sheettrack_demo_user_tasks_v1',
   SUBMISSIONS: 'sheettrack_demo_submissions_v1',
+  CHAT: 'exceltasks_demo_chat_v1',
   EXTRAS_PREFIX: 'exceltasks_profile_extras_',
 };
+
+const PASSWORD_RESET_REDIRECT = 'https://monte-gg.github.io/monte-spreadsheet/';
 
 function readProfileExtras(userId) {
   if (!userId) return {};
@@ -217,6 +220,61 @@ export async function signOutUser() {
     localStorage.removeItem(STORAGE_KEYS.USER);
     return;
   }
+  await supabase.auth.signOut();
+}
+
+export async function resendSignupVerification(email) {
+  if (!isSupabaseConfigured) {
+    throw new Error('Email verification requires Supabase Auth.');
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: email.trim(),
+    options: { emailRedirectTo: PASSWORD_RESET_REDIRECT },
+  });
+  if (error) throw error;
+}
+
+export async function sendPasswordResetEmail(email) {
+  if (!isSupabaseConfigured) {
+    throw new Error('Password reset emails require Supabase Auth.');
+  }
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: PASSWORD_RESET_REDIRECT,
+  });
+  if (error) throw error;
+}
+
+export async function updateAccountPassword(newPassword) {
+  if (!isSupabaseConfigured) {
+    throw new Error('Password updates require Supabase Auth.');
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw error;
+}
+
+export async function deleteOwnAccount(userId) {
+  try {
+    localStorage.removeItem(`${STORAGE_KEYS.EXTRAS_PREFIX}${userId}`);
+  } catch {
+    // ignore
+  }
+
+  if (!isSupabaseConfigured) {
+    const profiles = readLS(STORAGE_KEYS.PROFILES, []).filter((p) => p.id !== userId);
+    const userTasks = readLS(STORAGE_KEYS.USER_TASKS, []).filter((ut) => ut.user_id !== userId);
+    const subs = readLS(STORAGE_KEYS.SUBMISSIONS, []).filter((s) => s.user_id !== userId);
+    const chat = readLS(STORAGE_KEYS.CHAT, []).filter((m) => m.user_id !== userId);
+    writeLS(STORAGE_KEYS.PROFILES, profiles);
+    writeLS(STORAGE_KEYS.USER_TASKS, userTasks);
+    writeLS(STORAGE_KEYS.SUBMISSIONS, subs);
+    writeLS(STORAGE_KEYS.CHAT, chat);
+    localStorage.removeItem(STORAGE_KEYS.USER);
+    return;
+  }
+
+  const { error } = await supabase.rpc('delete_own_account');
+  if (error) throw error;
   await supabase.auth.signOut();
 }
 
@@ -593,6 +651,162 @@ export function subscribeToRealtimeUpdates(onProfilesChange, onTasksChange) {
       () => onTasksChange?.()
     )
     .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
+// ============================================================================
+// LIVE COMMUNITY CHAT (`chat_messages` + Realtime + Presence)
+// ============================================================================
+function getSeededDemoChat() {
+  const existing = readLS(STORAGE_KEYS.CHAT, null);
+  if (Array.isArray(existing) && existing.length > 0) return existing;
+
+  const now = Date.now();
+  const seeded = [
+    {
+      id: 'welcome-msg-1',
+      user_id: 'guest-sample-1',
+      display_name: 'Wanjiku N.',
+      avatar_url: null,
+      content: 'Welcome to the Excel Tasks Lounge! Ask formula questions or share tips on VLOOKUP, SUMIFS, and Cash Flow models here.',
+      created_at: new Date(now - 1000 * 60 * 35).toISOString(),
+    },
+    {
+      id: 'welcome-msg-2',
+      user_id: 'guest-sample-2',
+      display_name: 'Kamau M.',
+      avatar_url: null,
+      content: 'Pro tip for WPS Spreadsheets: press F4 to lock lookup ranges like $J$5:$K$7 before dragging formulas down!',
+      created_at: new Date(now - 1000 * 60 * 14).toISOString(),
+    },
+  ];
+  writeLS(STORAGE_KEYS.CHAT, seeded);
+  return seeded;
+}
+
+export async function fetchChatMessages(limit = 80) {
+  if (!isSupabaseConfigured) {
+    return { messages: getSeededDemoChat(), usingFallback: true };
+  }
+
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .select('*')
+    .order('created_at', { ascending: true })
+    .limit(limit);
+
+  if (error) {
+    // Graceful fallback if supabase_migration.sql hasn't been run yet
+    return { messages: getSeededDemoChat(), usingFallback: true, error: error.message };
+  }
+
+  return { messages: data || [], usingFallback: false };
+}
+
+export async function sendChatMessage({ userId, displayName, avatarUrl, content }) {
+  const trimmed = content.trim();
+  if (!trimmed) throw new Error('Message cannot be empty.');
+  if (trimmed.length > 500) throw new Error('Message must be 500 characters or fewer.');
+
+  if (!isSupabaseConfigured) {
+    const newMsg = {
+      id: `local-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: userId,
+      display_name: displayName,
+      avatar_url: avatarUrl || null,
+      content: trimmed,
+      created_at: new Date().toISOString(),
+    };
+    const next = [...getSeededDemoChat(), newMsg];
+    writeLS(STORAGE_KEYS.CHAT, next);
+    return newMsg;
+  }
+
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .insert({
+      user_id: userId,
+      display_name: displayName,
+      avatar_url: avatarUrl || null,
+      content: trimmed,
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteChatMessage(messageId, userId) {
+  if (!isSupabaseConfigured) {
+    const next = getSeededDemoChat().filter(
+      (m) => !(m.id === messageId && m.user_id === userId)
+    );
+    writeLS(STORAGE_KEYS.CHAT, next);
+    return;
+  }
+
+  const { error } = await supabase
+    .from('chat_messages')
+    .delete()
+    .eq('id', messageId)
+    .eq('user_id', userId);
+
+  if (error) throw error;
+}
+
+export function subscribeToChatRealtime({
+  onInsert,
+  onDelete,
+  presenceUser,
+  onPresenceSync,
+}) {
+  if (!isSupabaseConfigured) {
+    onPresenceSync?.(presenceUser ? [presenceUser] : []);
+    return () => {};
+  }
+
+  const presenceKey = presenceUser?.id || `guest-${Math.random().toString(36).slice(2, 8)}`;
+  const channel = supabase.channel('excel-tasks-lounge-live', {
+    config: { presence: { key: presenceKey } },
+  });
+
+  channel
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'chat_messages' },
+      (payload) => {
+        if (payload.new) onInsert?.(payload.new);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: 'DELETE', schema: 'public', table: 'chat_messages' },
+      (payload) => {
+        if (payload.old?.id) onDelete?.(payload.old.id);
+      }
+    )
+    .on('presence', { event: 'sync' }, () => {
+      const state = channel.presenceState();
+      const online = [];
+      for (const entries of Object.values(state)) {
+        if (entries && entries[0]) online.push(entries[0]);
+      }
+      onPresenceSync?.(online);
+    })
+    .subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        await channel.track({
+          id: presenceKey,
+          display_name: presenceUser?.display_name || 'Guest',
+          is_guest: Boolean(presenceUser?.isGuest),
+          online_at: new Date().toISOString(),
+        });
+      }
+    });
 
   return () => {
     supabase.removeChannel(channel);

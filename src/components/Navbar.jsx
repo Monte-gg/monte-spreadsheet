@@ -12,6 +12,7 @@ import {
   X,
   Sun,
   Moon,
+  MessageSquare,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 import BrandLogo from './BrandLogo';
@@ -22,6 +23,7 @@ const SECTION_LABELS = {
   'my-tasks': 'My Tasks',
   'auto-grader': 'Auto-Grader',
   progress: 'Leaderboard & Progress',
+  chat: 'Community Chat',
   profile: 'Profile',
 };
 
@@ -82,6 +84,12 @@ export default function Navbar({
       label: 'Leaderboard & Progress',
       desc: 'Friends rankings & accuracy stats',
       icon: Trophy,
+    },
+    {
+      id: 'chat',
+      label: 'Community Chat',
+      desc: 'Live lounge for active learners',
+      icon: MessageSquare,
     },
     {
       id: 'profile',

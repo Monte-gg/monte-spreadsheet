@@ -13,6 +13,7 @@ import {
   Camera,
   Trash2,
   Sparkles,
+  AlertTriangle,
 } from 'lucide-react';
 import UserAvatar from './UserAvatar';
 import BackButton from './BackButton';
@@ -72,6 +73,7 @@ export default function ProfileTab({
   submissions,
   leaderboard,
   onUpdateProfile,
+  onDeleteAccount,
   onOpenAuth,
   onBrowseTasks,
   onBack,
@@ -84,6 +86,10 @@ export default function ProfileTab({
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     setDraftName(profile?.display_name || '');
@@ -464,6 +470,132 @@ export default function ProfileTab({
           </div>
         )}
       </div>
+
+      {/* Danger Zone (Signed-In Users Only) */}
+      {!isGuest && (
+        <div className="rounded-2xl bg-rose-950/15 border border-rose-500/30 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-rose-300 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4" />
+              Danger Zone
+            </h2>
+            <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
+              Permanently delete your Excel Tasks account, profile, saved Done ✓ progress, submission history, and community chat messages. This action cannot be undone.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteConfirmText('');
+              setDeleteError('');
+              setShowDeleteModal(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-rose-500/50 text-rose-300 hover:bg-rose-500/15 font-semibold text-xs transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+          >
+            <Trash2 className="w-4 h-4" />
+            Delete Account
+          </button>
+        </div>
+      )}
+
+      {/* Delete Account Confirmation Modal */}
+      {showDeleteModal && !isGuest && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !deletingAccount && setShowDeleteModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm permanent account deletion"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-slate-900 border border-rose-500/40 p-6 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">
+                    Delete Your Account?
+                  </h3>
+                  <p className="text-xs text-rose-300">
+                    This action is permanent and cannot be reversed.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Deleting your account permanently removes your profile, all saved task progress and Auto-Grader history, and your Community Chat messages.
+            </p>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                Type <span className="font-mono font-bold text-rose-300">DELETE</span> to confirm
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="DELETE"
+                autoFocus
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-sm focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={deleteConfirmText !== 'DELETE' || deletingAccount}
+                onClick={async () => {
+                  setDeleteError('');
+                  setDeletingAccount(true);
+                  try {
+                    await onDeleteAccount();
+                    setShowDeleteModal(false);
+                  } catch (err) {
+                    setDeleteError(
+                      err?.message ||
+                        'Could not delete account. Ensure supabase_migration.sql has been run.'
+                    );
+                  } finally {
+                    setDeletingAccount(false);
+                  }
+                }}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-xs transition-colors cursor-pointer"
+              >
+                {deletingAccount
+                  ? 'Deleting Account...'
+                  : 'Permanently Delete My Account'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteModal(false)}
+                className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
