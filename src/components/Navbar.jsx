@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  FileSpreadsheet,
   LayoutGrid,
   ClipboardList,
   CheckSquare,
@@ -11,8 +10,12 @@ import {
   Check,
   Menu,
   X,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
+import BrandLogo from './BrandLogo';
+import UserAvatar from './UserAvatar';
 
 const SECTION_LABELS = {
   tasks: 'Tasks',
@@ -28,6 +31,8 @@ export default function Navbar({
   activeTaskCount,
   profile,
   isGuest,
+  theme,
+  onToggleTheme,
   onOpenAuth,
   onSignOut,
 }) {
@@ -93,42 +98,36 @@ export default function Navbar({
     setMenuOpen(false);
   }
 
+  const modeBadge = isGuest ? (
+    <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+      Guest
+    </span>
+  ) : !isSupabaseConfigured ? (
+    <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+      Demo
+    </span>
+  ) : null;
+
   return (
     <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="h-16 flex items-center justify-between gap-4">
-          {/* Left: Minimal Brand Logo */}
+        <div className="h-16 flex items-center justify-between gap-3">
+          {/* Left: Official Logo — clicking always goes to Tasks */}
           <button
             type="button"
             onClick={() => handleNavigate('tasks')}
-            className="flex items-center gap-3 text-left group cursor-pointer shrink-0"
+            className="text-left group cursor-pointer shrink-0 focus:outline-none"
+            title="Go to Tasks"
           >
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:bg-emerald-500/25 transition-colors">
-              <FileSpreadsheet className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-white tracking-tight text-lg leading-none">
-                  Excel Tasks
-                </span>
-                {isGuest ? (
-                  <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    Guest
-                  </span>
-                ) : !isSupabaseConfigured ? (
-                  <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                    Demo
-                  </span>
-                ) : null}
-              </div>
-              <p className="text-[11px] text-slate-400 hidden sm:block">
-                {SECTION_LABELS[activeTab] || 'Tasks'}
-              </p>
-            </div>
+            <BrandLogo
+              size="md"
+              subtitle={SECTION_LABELS[activeTab] || 'Tasks'}
+              badge={modeBadge}
+            />
           </button>
 
-          {/* Right: Done Pill + Profile Avatar + Hamburger Menu */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0" ref={menuRef}>
+          {/* Right: Done Pill + Theme Toggle + Profile Avatar + Hamburger Menu */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0" ref={menuRef}>
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
               <Check className="w-3.5 h-3.5 stroke-[3]" />
               <span>
@@ -136,22 +135,35 @@ export default function Navbar({
               </span>
             </div>
 
-            {/* Profile Avatar / Icon Button */}
+            {/* Sun / Moon Light & Dark Theme Toggle */}
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-300" />
+              ) : (
+                <Moon className="w-4 h-4 text-slate-700" />
+              )}
+            </button>
+
+            {/* Profile Avatar Button */}
             <button
               type="button"
               onClick={() => handleNavigate('profile')}
-              title={isGuest ? 'Guest Profile' : `${profile?.display_name} — View Profile`}
-              className={`w-9 h-9 rounded-full border flex items-center justify-center text-xs font-bold uppercase transition-colors cursor-pointer ${
-                activeTab === 'profile'
-                  ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                  : 'bg-slate-900 border-slate-700 text-emerald-300 hover:border-emerald-500/50 hover:bg-slate-800'
-              }`}
+              title={`${profile?.display_name || 'Guest'} — Open Profile`}
+              className="rounded-full transition-transform hover:scale-105 cursor-pointer focus:outline-none"
             >
-              {isGuest ? (
-                <UserRound className="w-4 h-4" />
-              ) : (
-                (profile?.display_name || 'U').slice(0, 2)
-              )}
+              <UserAvatar
+                displayName={profile?.display_name || 'Guest'}
+                avatarUrl={profile?.avatar_url}
+                isGuest={isGuest}
+                size="sm"
+                active={activeTab === 'profile'}
+              />
             </button>
 
             {/* Hamburger Menu Button (☰) */}
@@ -175,15 +187,14 @@ export default function Navbar({
                 )}
               </button>
 
-              {/* Smooth Section Dropdown Menu */}
               {menuOpen && (
-                <div className="absolute right-0 mt-2.5 w-72 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl shadow-slate-950/80 overflow-hidden z-50">
+                <div className="absolute right-0 mt-2.5 w-72 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden z-50">
                   <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                       Navigation
                     </span>
                     <span className="text-xs font-medium text-emerald-300 truncate max-w-[140px]">
-                      {isGuest ? 'Guest Mode' : profile?.display_name}
+                      {profile?.display_name || 'Guest'}
                     </span>
                   </div>
 

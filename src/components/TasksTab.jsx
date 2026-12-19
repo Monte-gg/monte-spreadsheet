@@ -12,9 +12,9 @@ import {
   Layers,
   XCircle,
 } from 'lucide-react';
-import { TEMPLATES } from '../lib/taskGenerator';
 import { downloadStarterWorkbook } from '../lib/xlsxExporter';
 import { downloadTaskGuidePdf } from '../lib/pdfExporter';
+import TemplateDropdown from './TemplateDropdown';
 
 const TIER_STYLES = {
   Beginner: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
@@ -65,24 +65,15 @@ export default function TasksTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <select
+          <TemplateDropdown
             value={selectedTemplate}
-            onChange={(e) => setSelectedTemplate(e.target.value)}
-            aria-label="Choose template for new task"
-            className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-sm focus:outline-none focus:border-emerald-500 max-w-full"
-          >
-            <option value="random">Any Template (Random)</option>
-            {TEMPLATES.map((tpl) => (
-              <option key={tpl.id} value={tpl.id}>
-                [{tpl.tier}{tpl.multiTab ? ' • Multi-Tab' : ''}] {tpl.name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedTemplate}
+          />
 
           <button
             onClick={() => onGenerateNewTask(selectedTemplate)}
             disabled={generating}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-sm transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             {generating ? 'Generating...' : 'New Task'}

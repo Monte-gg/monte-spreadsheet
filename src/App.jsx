@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { CheckCircle2, AlertCircle, Sparkles, LogIn } from 'lucide-react';
 import AuthGate from './components/AuthGate';
 import Navbar from './components/Navbar';
+import BrandLogo from './components/BrandLogo';
 import TasksTab from './components/TasksTab';
 import MyTasksTab from './components/MyTasksTab';
 import AutoGraderTab from './components/AutoGraderTab';
@@ -16,7 +17,7 @@ import {
   fetchUserTasks,
   startUserTask,
   cancelUserTask,
-  updateUserDisplayName,
+  updateUserProfile,
   fetchUserSubmissions,
   recordGradedSubmission,
   fetchLeaderboard,
@@ -30,6 +31,17 @@ import {
   generateInitialTaskSet,
 } from './lib/taskGenerator';
 import { supabase, isSupabaseConfigured } from './lib/supabaseClient';
+
+const THEME_STORAGE_KEY = 'exceltasks_theme_v1';
+const GUEST_PROFILE_KEY = 'exceltasks_guest_profile_v1';
+
+const TAB_NAMES = {
+  tasks: 'Tasks',
+  'my-tasks': 'My Tasks',
+  'auto-grader': 'Auto-Grader',
+  progress: 'Leaderboard',
+  profile: 'Profile',
+};
 
 const GUEST_PREVIEW_FRIENDS = [
   {
@@ -56,9 +68,18 @@ const GUEST_PREVIEW_FRIENDS = [
 ];
 
 function createGuestProfile() {
+  let saved = {};
+  try {
+    const raw = localStorage.getItem(GUEST_PROFILE_KEY);
+    if (raw) saved = JSON.parse(raw);
+  } catch {
+    // ignore
+  }
   return {
     id: 'guest-visitor',
-    display_name: 'Guest',
+    display_name: saved.display_name || 'Guest',
+    bio: saved.bio || '',
+    avatar_url: saved.avatar_url || null,
     isGuest: true,
     tasks_completed: 0,
     total_submissions: 0,
@@ -66,11 +87,24 @@ function createGuestProfile() {
   };
 }
 
+function getInitialTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
 export default function App() {
   const [booting, setBooting] = useState(true);
+  const [theme, setTheme] = useState(getInitialTheme);
   const [profile, setProfile] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+
+  // Navigation & in-app Back history stack
   const [activeTab, setActiveTab] = useState('tasks');
+  const [navHistory, setNavHistory] = useState([]);
   const [requestedTierFilter, setRequestedTierFilter] = useState(null);
 
   const [tasks, setTasks] = useState([]);
@@ -85,6 +119,51 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   const isGuest = Boolean(!profile || profile.isGuest);
+
+  // Sync theme attribute on <html> and persist to localStorage
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const navigateTo = useCallback(
+    (nextTab) => {
+      if (nextTab === activeTab) return;
+      if (nextTab === 'tasks') {
+        setNavHistory([]);
+      } else {
+        setNavHistory((prev) => [...prev.slice(-10), activeTab]);
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab]
+  );
+
+  const handleGoBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.length === 0) {
+        setActiveTab('tasks');
+        return [];
+      }
+      const previousTab = prev[prev.length - 1];
+      setActiveTab(previousTab);
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const previousTabName =
+    navHistory.length > 0
+      ? TAB_NAMES[navHistory[navHistory.length - 1]] || 'Tasks'
+      : 'Tasks';
+  const backLabel = `Back to ${previousTabName}`;
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -225,6 +304,7 @@ export default function App() {
   async function handleSignOut() {
     await signOutUser();
     initGuestDashboard();
+    setNavHistory([]);
     setActiveTab('tasks');
     showToast('Signed out — browsing in Guest Mode.');
   }
@@ -277,18 +357,50 @@ export default function App() {
     }
   }
 
-  async function handleUpdateDisplayName(newName) {
-    if (isGuest || !profile) return;
+  async function handleUpdateProfile(updates, toastMsg = 'Profile updated') {
+    if (!profile) return;
+
+    if (isGuest) {
+      const updatedGuest = {
+        ...profile,
+        display_name:
+          updates.display_name !== undefined
+            ? updates.display_name
+            : profile.display_name,
+        bio: updates.bio !== undefined ? updates.bio : profile.bio,
+        avatar_url:
+          updates.avatar_url !== undefined
+            ? updates.avatar_url
+            : profile.avatar_url,
+      };
+      try {
+        localStorage.setItem(
+          GUEST_PROFILE_KEY,
+          JSON.stringify({
+            display_name: updatedGuest.display_name,
+            bio: updatedGuest.bio,
+            avatar_url: updatedGuest.avatar_url,
+          })
+        );
+      } catch {
+        // ignore
+      }
+      setProfile(updatedGuest);
+      setLeaderboard(sortLeaderboard([updatedGuest, ...GUEST_PREVIEW_FRIENDS]));
+      showToast(toastMsg);
+      return;
+    }
+
     try {
-      const updated = await updateUserDisplayName(profile.id, newName);
+      const updated = await updateUserProfile(profile.id, updates);
       if (updated) {
-        setProfile(updated);
+        setProfile((prev) => ({ ...prev, ...updated }));
         const board = await fetchLeaderboard();
         setLeaderboard(board);
       }
-      showToast('Display name updated!');
+      showToast(toastMsg);
     } catch (err) {
-      showToast(err?.message || 'Could not update display name.', 'error');
+      showToast(err?.message || 'Could not update profile.', 'error');
     }
   }
 
@@ -421,17 +533,17 @@ export default function App() {
 
   async function handleStartNextTask(nextTask) {
     await handleStartTask(nextTask);
-    setActiveTab('my-tasks');
+    navigateTo('my-tasks');
   }
 
   function handleOpenGraderForTask(taskId) {
     setSelectedGraderTaskId(taskId);
-    setActiveTab('auto-grader');
+    navigateTo('auto-grader');
   }
 
   function handlePickEasierTask() {
     setRequestedTierFilter('Beginner');
-    setActiveTab('tasks');
+    navigateTo('tasks');
   }
 
   async function handleGenerateAnotherFromCancel() {
@@ -453,10 +565,12 @@ export default function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
       <Navbar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={navigateTo}
         activeTaskCount={activeTaskCount}
         profile={profile}
         isGuest={isGuest}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onOpenAuth={() => setShowAuthModal(true)}
         onSignOut={handleSignOut}
       />
@@ -513,7 +627,7 @@ export default function App() {
             onStartTask={handleStartTask}
             onCancelTask={handleCancelTask}
             onGenerateNewTask={handleGenerateNewTask}
-            onOpenMyTasks={() => setActiveTab('my-tasks')}
+            onOpenMyTasks={() => navigateTo('my-tasks')}
             onViewGuide={setGuideTask}
             generating={generating}
           />
@@ -527,8 +641,10 @@ export default function App() {
             onCancelTask={handleCancelTask}
             onPickEasierTask={handlePickEasierTask}
             onGenerateAnotherTask={handleGenerateAnotherFromCancel}
-            onBrowseTasks={() => setActiveTab('tasks')}
+            onBrowseTasks={() => navigateTo('tasks')}
             onViewGuide={setGuideTask}
+            onBack={handleGoBack}
+            backLabel={backLabel}
           />
         )}
 
@@ -540,8 +656,10 @@ export default function App() {
             onSelectTaskId={setSelectedGraderTaskId}
             onSubmissionGraded={handleSubmissionGraded}
             onStartNextTask={handleStartNextTask}
-            onChooseAnother={() => setActiveTab('tasks')}
+            onChooseAnother={() => navigateTo('tasks')}
             onViewGuide={setGuideTask}
+            onBack={handleGoBack}
+            backLabel={backLabel}
           />
         )}
 
@@ -556,6 +674,8 @@ export default function App() {
                 : loadWorkspaceData(profile)
             }
             refreshing={refreshing}
+            onBack={handleGoBack}
+            backLabel={backLabel}
           />
         )}
 
@@ -567,9 +687,11 @@ export default function App() {
             userTasks={userTasks}
             submissions={submissions}
             leaderboard={leaderboard}
-            onUpdateDisplayName={handleUpdateDisplayName}
+            onUpdateProfile={handleUpdateProfile}
             onOpenAuth={() => setShowAuthModal(true)}
-            onBrowseTasks={() => setActiveTab('tasks')}
+            onBrowseTasks={() => navigateTo('tasks')}
+            onBack={handleGoBack}
+            backLabel={backLabel}
           />
         )}
       </main>
@@ -583,8 +705,11 @@ export default function App() {
         />
       )}
 
-      <footer className="border-t border-slate-900 py-5 text-center text-xs text-slate-500">
-        Excel Tasks — Multi-user Excel practice &amp; automated .xlsx grading
+      <footer className="border-t border-slate-900 py-6 px-4">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+          <BrandLogo size="sm" />
+          <span>Multi-user Excel practice &amp; automated .xlsx grading</span>
+        </div>
       </footer>
     </div>
   );

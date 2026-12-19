@@ -8,6 +8,8 @@ import {
   XCircle,
   RefreshCw,
 } from 'lucide-react';
+import BackButton from './BackButton';
+import UserAvatar from './UserAvatar';
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -29,6 +31,8 @@ export default function ProgressTab({
   submissions,
   onRefresh,
   refreshing,
+  onBack,
+  backLabel,
 }) {
   const tasksCompleted = profile?.tasks_completed ?? 0;
   const totalSubmissions = profile?.total_submissions ?? submissions.length;
@@ -41,6 +45,8 @@ export default function ProgressTab({
 
   return (
     <div className="space-y-6">
+      <BackButton onBack={onBack} label={backLabel} />
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5">
@@ -171,6 +177,11 @@ export default function ProgressTab({
                     </td>
                     <td className="py-3.5 px-5">
                       <div className="flex items-center gap-2.5">
+                        <UserAvatar
+                          displayName={row.display_name}
+                          avatarUrl={isMe ? profile?.avatar_url : row.avatar_url}
+                          size="xs"
+                        />
                         <span className="font-semibold text-white">
                           {row.display_name}
                         </span>

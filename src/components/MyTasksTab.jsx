@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { downloadStarterWorkbook } from '../lib/xlsxExporter';
 import { downloadTaskGuidePdf } from '../lib/pdfExporter';
+import BackButton from './BackButton';
 
 const TIER_STYLES = {
   Beginner: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
@@ -30,6 +31,8 @@ export default function MyTasksTab({
   onGenerateAnotherTask,
   onBrowseTasks,
   onViewGuide,
+  onBack,
+  backLabel,
 }) {
   const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'done'
   const [confirmCancelId, setConfirmCancelId] = useState(null);
@@ -58,6 +61,8 @@ export default function MyTasksTab({
 
   return (
     <div className="space-y-6">
+      <BackButton onBack={onBack} label={backLabel} />
+
       {/* Post-Cancel Helpful Recovery Banner */}
       {cancelledTaskTitle && (
         <div className="rounded-2xl bg-slate-900 border border-emerald-500/30 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">

@@ -7,7 +7,18 @@ const STORAGE_KEYS = {
   TASKS: 'sheettrack_demo_tasks_v1',
   USER_TASKS: 'sheettrack_demo_user_tasks_v1',
   SUBMISSIONS: 'sheettrack_demo_submissions_v1',
+  EXTRAS_PREFIX: 'exceltasks_profile_extras_',
 };
+
+function readProfileExtras(userId) {
+  if (!userId) return {};
+  return readLS(`${STORAGE_KEYS.EXTRAS_PREFIX}${userId}`, {});
+}
+
+function writeProfileExtras(userId, extras) {
+  if (!userId) return;
+  writeLS(`${STORAGE_KEYS.EXTRAS_PREFIX}${userId}`, extras);
+}
 
 function readLS(key, fallback) {
   try {
@@ -107,13 +118,21 @@ export async function getActiveSessionProfile() {
     .eq('id', session.user.id)
     .maybeSingle();
 
-  if (profile) return profile;
+  const meta = session.user.user_metadata || {};
+  const localExtras = readProfileExtras(session.user.id);
+
+  if (profile) {
+    return {
+      ...profile,
+      bio: profile.bio ?? meta.bio ?? localExtras.bio ?? '',
+      avatar_url:
+        profile.avatar_url ?? meta.avatar_url ?? localExtras.avatar_url ?? null,
+    };
+  }
 
   // Fallback if trigger hasn't populated yet
   const fallbackName =
-    session.user.user_metadata?.display_name ||
-    session.user.email?.split('@')[0] ||
-    'Friend';
+    meta.display_name || session.user.email?.split('@')[0] || 'Friend';
   const { data: inserted } = await supabase
     .from('profiles')
     .upsert({
@@ -124,16 +143,19 @@ export async function getActiveSessionProfile() {
     .select()
     .single();
 
-  return (
-    inserted || {
-      id: session.user.id,
-      display_name: fallbackName,
-      email: session.user.email,
-      tasks_completed: 0,
-      total_submissions: 0,
-      passed_submissions: 0,
-    }
-  );
+  const base = inserted || {
+    id: session.user.id,
+    display_name: fallbackName,
+    email: session.user.email,
+    tasks_completed: 0,
+    total_submissions: 0,
+    passed_submissions: 0,
+  };
+  return {
+    ...base,
+    bio: meta.bio ?? localExtras.bio ?? '',
+    avatar_url: meta.avatar_url ?? localExtras.avatar_url ?? null,
+  };
 }
 
 export async function signInWithEmail(email, password) {
@@ -339,16 +361,35 @@ export async function cancelUserTask(userId, taskId) {
   if (error) throw error;
 }
 
-export async function updateUserDisplayName(userId, displayName) {
-  const cleanName = displayName.trim();
-  if (!cleanName) throw new Error('Display name cannot be empty.');
+export async function updateUserProfile(
+  userId,
+  { display_name, bio, avatar_url }
+) {
+  const prevExtras = readProfileExtras(userId);
+  const nextDisplayName =
+    display_name !== undefined ? display_name.trim() : undefined;
+  if (nextDisplayName !== undefined && !nextDisplayName) {
+    throw new Error('Display name cannot be empty.');
+  }
+
+  const nextExtras = {
+    bio: bio !== undefined ? bio.trim() : prevExtras.bio ?? '',
+    avatar_url:
+      avatar_url !== undefined ? avatar_url : prevExtras.avatar_url ?? null,
+  };
+  writeProfileExtras(userId, nextExtras);
 
   if (!isSupabaseConfigured) {
     const profiles = readLS(STORAGE_KEYS.PROFILES, []);
     let updatedProfile = null;
     const nextProfiles = profiles.map((p) => {
       if (p.id === userId) {
-        updatedProfile = { ...p, display_name: cleanName };
+        updatedProfile = {
+          ...p,
+          display_name: nextDisplayName ?? p.display_name,
+          bio: nextExtras.bio,
+          avatar_url: nextExtras.avatar_url,
+        };
         return updatedProfile;
       }
       return p;
@@ -358,15 +399,52 @@ export async function updateUserDisplayName(userId, displayName) {
     return updatedProfile;
   }
 
-  const { data, error } = await supabase
-    .from('profiles')
-    .update({ display_name: cleanName, updated_at: new Date().toISOString() })
-    .eq('id', userId)
-    .select()
-    .single();
+  // Persist display_name in Postgres profiles table
+  let updatedRow = null;
+  if (nextDisplayName !== undefined) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        display_name: nextDisplayName,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userId)
+      .select()
+      .single();
+    if (error) throw error;
+    updatedRow = data;
+  } else {
+    const { data } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+    updatedRow = data;
+  }
 
-  if (error) throw error;
-  return data;
+  // Persist display_name, bio, and avatar_url in Supabase Auth user metadata
+  try {
+    await supabase.auth.updateUser({
+      data: {
+        ...(nextDisplayName ? { display_name: nextDisplayName } : {}),
+        bio: nextExtras.bio,
+        avatar_url: nextExtras.avatar_url,
+      },
+    });
+  } catch {
+    // Local fallback already saved cleanly
+  }
+
+  return {
+    ...(updatedRow || { id: userId }),
+    display_name: nextDisplayName ?? updatedRow?.display_name ?? 'User',
+    bio: nextExtras.bio,
+    avatar_url: nextExtras.avatar_url,
+  };
+}
+
+export async function updateUserDisplayName(userId, displayName) {
+  return updateUserProfile(userId, { display_name: displayName });
 }
 
 // ============================================================================
@@ -489,7 +567,14 @@ export async function fetchLeaderboard() {
     .select('id, display_name, email, tasks_completed, total_submissions, passed_submissions');
 
   if (error) throw error;
-  return sortLeaderboard(data || []);
+  const enriched = (data || []).map((row) => {
+    const extras = readProfileExtras(row.id);
+    return {
+      ...row,
+      avatar_url: row.avatar_url ?? extras.avatar_url ?? null,
+    };
+  });
+  return sortLeaderboard(enriched);
 }
 
 export function subscribeToRealtimeUpdates(onProfilesChange, onTasksChange) {

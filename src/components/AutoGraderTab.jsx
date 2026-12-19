@@ -16,6 +16,7 @@ import {
 import { gradeWorkbookBuffer } from '../lib/autoGrader';
 import { downloadStarterWorkbook } from '../lib/xlsxExporter';
 import { downloadTaskGuidePdf } from '../lib/pdfExporter';
+import BackButton from './BackButton';
 
 export default function AutoGraderTab({
   tasks,
@@ -26,6 +27,8 @@ export default function AutoGraderTab({
   onStartNextTask,
   onChooseAnother,
   onViewGuide,
+  onBack,
+  backLabel,
 }) {
   const fileInputRef = useRef(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -93,6 +96,8 @@ export default function AutoGraderTab({
 
   return (
     <div className="space-y-6">
+      <BackButton onBack={onBack} label={backLabel} />
+
       {/* Task Picker & Upload Zone */}
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">

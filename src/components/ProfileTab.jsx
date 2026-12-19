@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  UserRound,
   Mail,
   CheckCircle2,
   Trophy,
@@ -11,7 +10,12 @@ import {
   LogIn,
   ArrowRight,
   Calendar,
+  Camera,
+  Trash2,
+  Sparkles,
 } from 'lucide-react';
+import UserAvatar from './UserAvatar';
+import BackButton from './BackButton';
 
 const TIER_STYLES = {
   Beginner: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
@@ -32,6 +36,34 @@ function formatDate(iso) {
   }
 }
 
+/**
+ * Client-side center-crop & resize to a lightweight 256x256 JPEG data URL.
+ */
+function resizeImageToAvatarDataUrl(file, size = 256) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+        resolve(dataUrl);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function ProfileTab({
   profile,
   isGuest,
@@ -39,54 +71,24 @@ export default function ProfileTab({
   userTasks,
   submissions,
   leaderboard,
-  onUpdateDisplayName,
+  onUpdateProfile,
   onOpenAuth,
   onBrowseTasks,
+  onBack,
+  backLabel,
 }) {
+  const fileInputRef = useRef(null);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(profile?.display_name || '');
+  const [draftBio, setDraftBio] = useState(profile?.bio || '');
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState('');
 
   useEffect(() => {
     setDraftName(profile?.display_name || '');
-  }, [profile?.display_name]);
-
-  if (isGuest) {
-    return (
-      <div className="max-w-2xl mx-auto rounded-2xl bg-slate-900 border border-slate-800 p-8 sm:p-10 text-center space-y-5">
-        <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto">
-          <UserRound className="w-7 h-7" />
-        </div>
-        <div className="space-y-2">
-          <h1 className="text-2xl font-bold text-white">
-            Create Your Excel Tasks Profile
-          </h1>
-          <p className="text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
-            You&apos;re currently browsing in Guest Mode. Sign in or create a free account to save your completed tasks, track your average Auto-Grader accuracy %, and appear on the live Friends Leaderboard.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            Sign In / Create Account
-          </button>
-          <button
-            type="button"
-            onClick={onBrowseTasks}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium text-sm transition-colors cursor-pointer"
-          >
-            Browse Tasks
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-    );
-  }
+    setDraftBio(profile?.bio || '');
+  }, [profile?.display_name, profile?.bio]);
 
   const taskById = Object.fromEntries(tasks.map((t) => [t.id, t]));
   const completedTasks = userTasks
@@ -108,88 +110,240 @@ export default function ProfileTab({
     rankIdx >= 0 ? `#${rankIdx + 1} of ${leaderboard.length}` : 'Unranked';
   const doneCount = profile?.tasks_completed ?? completedTasks.length;
 
-  async function handleSaveName(e) {
+  async function handleSaveProfile(e) {
     e.preventDefault();
     if (!draftName.trim()) return;
     setSaving(true);
     try {
-      await onUpdateDisplayName(draftName.trim());
+      await onUpdateProfile(
+        { display_name: draftName.trim(), bio: draftBio.trim() },
+        'Profile updated'
+      );
       setEditing(false);
     } finally {
       setSaving(false);
     }
   }
 
+  async function handlePhotoSelected(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoError('');
+
+    const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setPhotoError('Please choose a PNG, JPEG, or WebP image.');
+      return;
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await resizeImageToAvatarDataUrl(file, 256);
+      await onUpdateProfile({ avatar_url: dataUrl }, 'Profile photo updated');
+    } catch (err) {
+      setPhotoError(err?.message || 'Could not process this photo.');
+    } finally {
+      setUploadingPhoto(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  async function handleRemovePhoto() {
+    setPhotoError('');
+    setUploadingPhoto(true);
+    try {
+      await onUpdateProfile({ avatar_url: null }, 'Profile photo removed');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
-      {/* Profile Identity Header Card */}
-      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-xl font-bold text-emerald-300 uppercase shrink-0">
-            {(profile?.display_name || 'U').slice(0, 2)}
-          </div>
+      <BackButton onBack={onBack} label={backLabel} />
 
-          <div className="space-y-1.5">
-            {editing ? (
-              <form
-                onSubmit={handleSaveName}
-                className="flex flex-wrap items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  maxLength={40}
-                  autoFocus
-                  className="px-3 py-1.5 rounded-xl bg-slate-950 border border-emerald-500 text-white text-sm font-semibold focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={saving || !draftName.trim()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  {saving ? 'Saving...' : 'Save'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftName(profile?.display_name || '');
-                    setEditing(false);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition-colors cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl font-bold text-white">
-                  {profile?.display_name}
-                </h1>
-                <button
-                  type="button"
-                  onClick={() => setEditing(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition-colors cursor-pointer"
-                >
-                  <Pencil className="w-3 h-3 text-emerald-400" />
-                  Edit Name
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <Mail className="w-3.5 h-3.5 text-slate-500" />
-              <span>{profile?.email || 'Local Demo Account'}</span>
+      {/* Guest Sync Callout */}
+      {isGuest && (
+        <div className="rounded-2xl bg-slate-900 border border-emerald-500/30 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white">
+                Guest Profile (Saved Locally)
+              </p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                You can customize your name, Excel goal, and avatar right here. Sign in or create an account anytime to sync your profile and Done ✓ tasks across devices.
+              </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            Sign In / Create Account
+          </button>
+        </div>
+      )}
+
+      {/* Profile Identity & Photo Card */}
+      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            {/* Avatar + Photo Controls */}
+            <div className="flex items-center gap-4">
+              <UserAvatar
+                displayName={profile?.display_name || 'Guest'}
+                avatarUrl={profile?.avatar_url}
+                isGuest={isGuest}
+                size="lg"
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handlePhotoSelected}
+                className="hidden"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl font-bold text-white">
+                  {profile?.display_name || 'Guest'}
+                </h1>
+                {!editing && (
+                  <button
+                    type="button"
+                    onClick={() => setEditing(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3 text-emerald-400" />
+                    Edit Profile
+                  </button>
+                )}
+              </div>
+
+              <p className="text-sm text-slate-300 max-w-xl">
+                {profile?.bio ? (
+                  profile.bio
+                ) : (
+                  <span className="text-slate-500 italic">
+                    Add a short Excel goal (e.g., &ldquo;Mastering VLOOKUP, SUMIFS &amp; Cash Flow Models&rdquo;)
+                  </span>
+                )}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-slate-500" />
+                  {profile?.email || (isGuest ? 'Guest Session' : 'Local Demo Account')}
+                </span>
+              </div>
+
+              {/* Photo Upload / Remove Controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                  {uploadingPhoto
+                    ? 'Updating...'
+                    : profile?.avatar_url
+                    ? 'Change Photo'
+                    : 'Upload Photo'}
+                </button>
+
+                {profile?.avatar_url && (
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={handleRemovePhoto}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove Photo
+                  </button>
+                )}
+              </div>
+
+              {photoError && (
+                <p className="text-xs text-rose-300">{photoError}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-sm font-semibold self-start md:self-center shrink-0">
+            <CheckCircle2 className="w-4 h-4" />
+            Done: {doneCount} {doneCount === 1 ? 'Task' : 'Tasks'}
+          </div>
         </div>
 
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-sm font-semibold self-start sm:self-center">
-          <CheckCircle2 className="w-4 h-4" />
-          Done: {doneCount} {doneCount === 1 ? 'Task' : 'Tasks'}
-        </div>
+        {/* Inline Edit Profile Form */}
+        {editing && (
+          <form
+            onSubmit={handleSaveProfile}
+            className="pt-5 border-t border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Display Name
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={40}
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                placeholder="Your name"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Short Bio / Excel Goal <span className="text-slate-500 font-normal">(optional)</span>
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={draftBio}
+                onChange={(e) => setDraftBio(e.target.value)}
+                placeholder="e.g. Mastering VLOOKUP, SUMPRODUCT & Pivot Tables"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="md:col-span-2 flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={saving || !draftName.trim()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {saving ? 'Saving...' : 'Save Changes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftName(profile?.display_name || '');
+                  setDraftBio(profile?.bio || '');
+                  setEditing(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* 3 Profile Stat Cards */}
@@ -247,15 +401,13 @@ export default function ProfileTab({
 
       {/* Completed Tasks History */}
       <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-white">
-              Completed Tasks History
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Every Excel workbook you&apos;ve passed with 80%+ accuracy
-            </p>
-          </div>
+        <div className="px-6 py-4 border-b border-slate-800">
+          <h2 className="text-base font-semibold text-white">
+            Completed Tasks History
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Every Excel workbook you&apos;ve passed with 80%+ accuracy
+          </p>
         </div>
 
         {completedTasks.length === 0 ? (

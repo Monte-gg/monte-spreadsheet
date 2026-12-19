@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
-  FileSpreadsheet,
   CheckCircle2,
   Users,
   Sparkles,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 import {
   signInWithEmail,
@@ -98,9 +98,8 @@ export default function AuthGate({ onAuthenticated, onClose }) {
         {/* Left Brand Panel */}
         <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/60 border border-slate-800 p-8 flex flex-col justify-between">
           <div>
-            <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-semibold mb-6">
-              <FileSpreadsheet className="w-4 h-4" />
-              Excel Tasks Practice
+            <div className="mb-6">
+              <BrandLogo size="lg" subtitle="Excel Practice & Auto-Grader" />
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white mb-3">
               Master Excel with friends, graded automatically.
